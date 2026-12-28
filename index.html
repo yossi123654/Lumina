@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <title>Lumina</title>
+    <meta name="description" content="A screen you play like an instrument: every touch is a note and a burst of light." />
+    <meta name="theme-color" content="#03020a" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Lumina" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" href="/icon-192.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+  </head>
+  <body>
+    <h1 class="unseen">Lumina</h1>
+    <canvas id="stage" aria-label="Touch to play. With a keyboard, use the keys A to L."></canvas>
+    <p id="invite">Touch anywhere to play</p>
+    <p id="hint" role="status"></p>
+
+    <div id="dock" inert>
+      <div id="menu" inert>
+        <div id="song" aria-hidden="true"><div id="marks"></div><div id="head"></div></div>
+        <div id="insts" role="group" aria-label="Instrument"></div>
+        <div class="row">
+          <div id="worlds" class="group" role="group" aria-label="World"></div>
+          <div id="tools" class="group" role="group" aria-label="Loop and screen">
+            <button id="record" type="button" aria-pressed="false"><span class="dot"></span><span class="label">Record</span></button>
+            <button id="undo" type="button" class="icon" aria-label="Undo" title="Undo" disabled>
+              <svg viewBox="0 0 24 24"><path d="M9 6 4.5 10.5 9 15M5 10.5h9a5 5 0 0 1 0 10h-3" /></svg>
+            </button>
+            <button id="clear" type="button" class="icon" aria-label="Clear the loop" title="Clear the loop" disabled>
+              <svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.5 10.5v5.5M13.5 10.5v5.5" /></svg>
+            </button>
+            <button id="band" type="button" class="icon" aria-label="Background music" title="Background music" aria-pressed="true">
+              <svg viewBox="0 0 24 24"><path d="M9 17.5V6l10-2v11.5" /><circle cx="6.5" cy="17.5" r="2.5" /><circle cx="16.5" cy="15.5" r="2.5" /><path class="off" d="M3.5 3.5l17 17" /></svg>
+            </button>
+            <button id="full" type="button" class="icon" aria-label="Full screen" title="Full screen">
+              <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <button id="spark" type="button" aria-expanded="false" aria-controls="menu" aria-label="Instruments and worlds">
+        <span class="orb"></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10m0-10L7 17" /></svg>
+      </button>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,102 @@
+import LightsWorker from "./lights.worker.ts?worker&inline";
+import { type Call, carryOut, type Frame, type Setting, Stage } from "./stage.ts";
+import { letters } from "./title.ts";
+
+/** What the light should know now. */
+export interface News extends Omit<Frame, "dt"> {
+  /** Draw less for a moment: the sound is starting, and both want the same computer. */
+  ease: boolean;
+}
+/** To the thread that draws, and back. */
+export type Order = { canvas: OffscreenCanvas; setting: Setting } | { calls: Call[]; news: News };
+export type Drawn = { ready: boolean } | { quality: string } | { failed: string };
+
+/**
+ * The light, as the fingers see it. It is drawn on a thread of its own, because a page
+ * that waits for the graphics chip also keeps the next note waiting. Where the browser
+ * cannot do that, it is drawn here.
+ */
+export class Lights {
+  /** 1 while the dust spells the title. */
+  form = 1;
+  /** Shows the columns to play in. */
+  guide = 0;
+  cols = 12;
+  quality = "";
+  private calls: Call[] = [];
+  private waited = 0;
+  private count = 0;
+  private worker?: Worker;
+  private stage?: Stage;
+
+  static async on(canvas: HTMLCanvasElement, failed: (why: unknown) => void): Promise<Lights> {
+    const lights = new Lights();
+    const setting: Setting = {
+      size: [canvas.clientWidth, canvas.clientHeight, devicePixelRatio],
+      calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
+      light: new URLSearchParams(location.search).get("light"),
+    };
+    const worker = await helper();
+    if (worker) {
+      lights.worker = worker;
+      worker.onerror = failed;
+      worker.onmessage = ({ data }: MessageEvent<Drawn>) => {
+        if ("failed" in data) failed(data.failed);
+        else if ("quality" in data) lights.quality = data.quality;
+      };
+      const order: Order = { canvas: canvas.transferControlToOffscreen(), setting };
+      worker.postMessage(order, [order.canvas]);
+    } else lights.stage = new Stage(canvas, setting);
+
+    const fit = () => {
+      const [w, h] = [canvas.clientWidth, canvas.clientHeight];
+      lights.calls.push(["resize", w, h, devicePixelRatio], ["spell", letters(w, h)]);
+    };
+    addEventListener("resize", fit);
+    fit();
+    void document.fonts?.load("400 100px 'Jost Variable'", "Lumina").then(fit);
+    return lights;
+  }
+
+  down = (...a: Parameters<Stage["down"]>) => void this.calls.push(["down", ...a]);
+  move = (...a: Parameters<Stage["move"]>) => void this.calls.push(["move", ...a]);
+  up = (...a: Parameters<Stage["up"]>) => void this.calls.push(["up", ...a]);
+  twinkle = (...a: Parameters<Stage["twinkle"]>) => void this.calls.push(["twinkle", ...a]);
+  beat = (...a: Parameters<Stage["beat"]>) => void this.calls.push(["beat", ...a]);
+  setWorld = (...a: Parameters<Stage["setWorld"]>) => void this.calls.push(["setWorld", ...a]);
+  excuse = () => void this.calls.push(["excuse"]);
+
+  /** Tells what happened since the last time. */
+  frame(dt: number, level: number, bands: Float32Array, ease: boolean) {
+    const { form, guide, cols, calls } = this;
+    const news: News = { level, bands, form, guide, cols, ease };
+    this.waited += dt;
+    if (this.worker) this.worker.postMessage({ calls, news } satisfies Order);
+    else if (ease && ++this.count % 4) return;
+    else if (this.stage) {
+      carryOut(this.stage, calls);
+      this.stage.frame({ ...news, dt: this.waited });
+      this.quality = this.stage.quality;
+    }
+    this.calls = [];
+    this.waited = 0;
+  }
+}
+
+/** The thread that draws, if this browser has one that can. */
+async function helper(): Promise<Worker | undefined> {
+  if (!("transferControlToOffscreen" in HTMLCanvasElement.prototype)) return;
+  try {
+    const worker = new LightsWorker();
+    // Asked before the canvas is handed over: it cannot be taken back.
+    const ready = await new Promise<boolean>((tell) => {
+      worker.onmessage = ({ data }: MessageEvent<Drawn>) => tell("ready" in data && data.ready);
+      worker.onerror = () => tell(false);
+      setTimeout(() => tell(false), 2500);
+    });
+    if (ready) return worker;
+    worker.terminate();
+  } catch {
+    // Not allowed here.
+  }
+}

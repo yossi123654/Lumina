@@ -1,0 +1,230 @@
+import "./style.css";
+import { Engine } from "./audio/engine.ts";
+import { type Inst, INSTRUMENTS, instrument } from "./instruments.ts";
+import { Lights } from "./light/lights.ts";
+import { columnsFor, DRUMS } from "./music/scale.ts";
+import { Controls } from "./ui.ts";
+
+/** Left alone this long with no loop playing, the screen goes back to its title. */
+const REST_MS = 90_000;
+/** The columns show themselves for a moment, then leave the picture alone. */
+const GUIDE_MS = 2600;
+const KEYS = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon"];
+/** Choose an instrument, in the menu's order. */
+const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
+
+const canvas = document.getElementById("stage") as HTMLCanvasElement;
+const dock = document.getElementById("dock")!;
+
+function run(stage: Lights) {
+  const engine = new Engine();
+  const controls = new Controls(engine, {
+    world(w) {
+      engine.setWorld(w);
+      stage.setWorld(w.id);
+    },
+    inst: (i) => void show(i),
+  });
+  const held = new Map<string, ReturnType<Engine["touch"]> | null>();
+  let touched = performance.now();
+  let resting = false;
+  let guided = 0;
+  /** Where the first touch was: the greeting comes from there. */
+  let first: [number, number] = [0.5, 0.6];
+
+  function measure() {
+    stage.cols = columnsFor(controls.inst, innerWidth);
+  }
+  addEventListener("resize", measure);
+  measure();
+  // Once the title is up, and before the first touch, which should be heard at once.
+  setTimeout(() => engine.prepare(), 250);
+
+  /** A chosen instrument introduces itself: three notes, seen and heard. */
+  async function show(inst: Inst) {
+    measure();
+    guided = performance.now() + GUIDE_MS;
+    if (!engine.running) return;
+    await Promise.race([engine.ready(inst), new Promise((r) => setTimeout(r, 1500))]);
+    if (controls.inst !== inst || held.size) return;
+    const { role, sound } = instrument(inst);
+    const cols = stage.cols;
+    const middle = Math.floor(cols / 2) - 2;
+    const notes = role === "chords" ? [middle + 2] : role === "drums" ? [0, 3, DRUMS.drums.length - 2] : [middle, middle + 2, middle + 4];
+    const gap = sound?.swell ? 300 : 150;
+    notes.forEach((col, i) =>
+      setTimeout(() => {
+        const key = `show${i}`;
+        const [x, y] = [(col + 0.5) / cols, 0.6];
+        const note = engine.touch(key, inst, innerWidth, x, y, false);
+        stage.down(key, x, y, inst, cols, 0.8);
+        setTimeout(() => {
+          note.end();
+          stage.up(key);
+        }, gap * 1.4);
+      }, i * gap),
+    );
+  }
+
+  // ---- Fingers
+
+  function down(key: string, x: number, y: number) {
+    touched = performance.now();
+    if (resting) wakeUp();
+    controls.open(false);
+    engine.wake();
+    const cols = columnsFor(controls.inst, innerWidth);
+    // Sound first: it is the one that must not wait.
+    held.set(key, engine.running ? engine.touch(key, controls.inst, innerWidth, x, y) : null);
+    stage.down(key, x, y, controls.inst, cols);
+    document.body.classList.toggle("playing", engine.running);
+  }
+  function move(key: string, x: number, y: number) {
+    if (!held.has(key)) return;
+    touched = performance.now();
+    held.get(key)?.move(x, y);
+    stage.move(key, x, y);
+  }
+  function up(key: string) {
+    if (!held.has(key)) return;
+    held.get(key)?.end();
+    held.delete(key);
+    stage.up(key);
+    if (!held.size) document.body.classList.remove("playing");
+  }
+  function letGo() {
+    for (const key of [...held.keys()]) up(key);
+  }
+
+  const place = (e: PointerEvent): [number, number] => [
+    Math.min(Math.max(e.clientX / innerWidth, 0), 1),
+    Math.min(Math.max(1 - e.clientY / innerHeight, 0), 1),
+  ];
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button) return;
+    e.preventDefault();
+    down(`p${e.pointerId}`, ...place(e));
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Already lifted: its pointerup is on the way.
+    }
+  });
+  canvas.addEventListener("pointermove", (e) => move(`p${e.pointerId}`, ...place(e)));
+  canvas.addEventListener("pointerup", (e) => {
+    first = place(e);
+    up(`p${e.pointerId}`);
+  });
+  // Browsers let sound out when a finger lifts, not when it lands, and each at its own event.
+  for (const type of ["pointerup", "touchend", "click"] as const)
+    canvas.addEventListener(type, () => {
+      if (!engine.running) engine.open();
+    });
+  for (const type of ["pointercancel", "lostpointercapture"] as const)
+    canvas.addEventListener(type, (e) => up(`p${e.pointerId}`));
+  for (const type of ["contextmenu", "selectstart", "dragstart", "gesturestart"])
+    document.addEventListener(type, (e) => e.preventDefault());
+
+  addEventListener("keydown", (e) => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const onButton = document.activeElement instanceof HTMLButtonElement;
+    const i = KEYS.indexOf(e.code);
+    const digit = DIGITS.indexOf(e.key);
+    if (!engine.running) {
+      if (i >= 0 || e.code === "Space" || e.code === "Enter") engine.open();
+      return;
+    }
+    if (e.code === "Escape") controls.open(false);
+    else if (digit >= 0) controls.choose(INSTRUMENTS[digit].id);
+    else if (i >= 0) down(e.code, 0.14 + (0.72 * i) / (KEYS.length - 1), 0.62);
+    else if (e.code === "Space" && !onButton) {
+      e.preventDefault();
+      controls.record();
+    }
+  });
+  addEventListener("keyup", (e) => up(e.code));
+  addEventListener("blur", letGo);
+
+  // ---- Beginning, resting, waking
+
+  engine.onOpen = () => {
+    const [x, y] = first;
+    wakeUp();
+    const hello = engine.touch("hello", "chords", innerWidth, x, Math.max(y, 0.55), false);
+    setTimeout(() => hello.end(), 500);
+    controls.hint("Right is higher, up is brighter. The light below holds 12 instruments.", 7000);
+    guided = performance.now() + GUIDE_MS;
+    void stayAwake();
+  };
+  function wakeUp() {
+    resting = false;
+    touched = performance.now();
+    stage.form = 0;
+    dock.inert = false;
+    document.body.classList.add("started");
+  }
+  function rest() {
+    resting = true;
+    controls.open(false);
+    stage.form = 1;
+    dock.inert = true;
+    document.body.classList.remove("started");
+  }
+
+  async function stayAwake() {
+    try {
+      await navigator.wakeLock?.request("screen");
+    } catch {
+      // Battery saver may refuse: the screen then dims as it always does.
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      letGo();
+      engine.sleep();
+    } else {
+      engine.wake();
+      if (engine.running) void stayAwake();
+    }
+  });
+
+  // ---- Each frame
+
+  let before = performance.now();
+  requestAnimationFrame(function frame(now) {
+    requestAnimationFrame(frame);
+    // Slow frames while the instruments are built say nothing of this screen.
+    if (engine.opening || engine.starting) stage.excuse();
+    const dt = Math.min(Math.max((now - before) / 1000, 0.001), 1);
+    before = now;
+    for (const l of engine.heard()) {
+      if (l.kind === "down") stage.down(l.key, l.x, l.y, l.inst, l.cols, 0.75);
+      else if (l.kind === "move") stage.move(l.key, l.x, l.y);
+      else if (l.kind === "up") stage.up(l.key);
+      else if (l.kind === "pulse") stage.beat(l.strength);
+      else stage.twinkle(l.x, l.y);
+    }
+    engine.listen(dt);
+    const guide = resting || now > guided ? 0 : instrument(controls.inst).role === "drums" ? 2.4 : 1.2;
+    stage.guide += (guide - stage.guide) * (1 - Math.exp(-dt * 3));
+    stage.frame(dt, engine.level, engine.bands, engine.opening);
+    if (engine.running) controls.frame();
+    const { looper } = engine;
+    if (engine.running && !resting && !held.size && !looper.recording && !looper.count && now - touched > REST_MS)
+      rest();
+  });
+
+  if (import.meta.env.DEV) Object.assign(window, { lumina: { engine, stage, controls } });
+}
+
+function broken(why: unknown) {
+  console.error(why);
+  document.body.classList.add("broken");
+  document.getElementById("invite")!.textContent =
+    "This browser can't draw Lumina's lights. Try an up-to-date Chrome, Edge or Safari.";
+}
+Lights.on(canvas, broken).then(run).catch(broken);
+
+// Kept for use without the internet, when it is a page of its own on a secure address.
+if (import.meta.env.PROD && isSecureContext && self === top)
+  navigator.serviceWorker?.register("/sw.js").catch((e) => console.warn("Not kept for offline use:", e));
