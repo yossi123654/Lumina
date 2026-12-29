@@ -361,7 +361,7 @@ void main() {
   o = vec4(c, 1.0);
 }`;
 
-/** Halos under fingers, rings of a wave, the beam of a note, a plucked string, and the bones of a hand in the air. */
+/** Halos under fingers, rings of a wave, the beam of a note, and a plucked string. */
 export const spriteV = `
 layout(location = 0) in vec4 a_box;
 layout(location = 1) in vec3 a_colour;
@@ -396,11 +396,6 @@ void main() {
   } else if (v_kind.x < 2.5) {
     float y = v_local.y - v_kind.y;
     a = exp(-v_local.x * v_local.x * 7.0) * (1.0 - smoothstep(0.6, 1.0, abs(v_local.x))) * exp(-y * y * 2.2);
-  } else if (v_kind.x > 3.5) {
-    vec2 p = v_local * v_half;
-    float t = clamp(dot(p, v_kind.yz) / max(dot(v_kind.yz, v_kind.yz), 1e-7), -1.0, 1.0);
-    float w = length(p - v_kind.yz * t) / 0.0021;
-    a = exp(-w * w);
   } else {
     // Pulled aside most where it was plucked, and tied at both ends.
     float y = v_local.y * 0.5 + 0.5;
@@ -411,6 +406,95 @@ void main() {
     a = exp(-w * w) * smoothstep(0.0, 0.12, y) * (1.0 - smoothstep(0.88, 1.0, y));
   }
   o = vec4(v_colour * a, 1.0);
+}`;
+
+/** A hand in the air, made of light. Its joints are in metres around its palm, and so are all lengths here. */
+export const handV = `
+uniform vec2 u_scale;
+uniform vec2 u_at;
+uniform vec4 u_box;
+uniform float u_size;
+out vec2 v_p;
+void main() {
+  v_p = mix(u_box.xy, u_box.zw, vec2(gl_VertexID & 1, gl_VertexID >> 1));
+  gl_Position = vec4((u_at + v_p * u_size / u_scale) * 2.0 - 1.0, 0.0, 1.0);
+}`;
+export const handF = `
+in vec2 v_p;
+uniform vec2 u_joint[21];
+uniform vec3 u_colour;
+uniform float u_light;
+uniform float u_shut;
+out vec4 o;
+
+/** How far a place is from the skin around a bone, and where along the bone it is. */
+vec2 bone(vec2 a, vec2 b, float ra, float rb) {
+  vec2 q = v_p - a, d = b - a;
+  float t = clamp(dot(q, d) / max(dot(d, d), 1e-9), 0.0, 1.0);
+  return vec2(length(q - d * t) - mix(ra, rb, t), t);
+}
+/** Joins two shapes as skin does, without a crease. */
+float join(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.0) / k;
+  return min(a, b) - h * h * k * 0.25;
+}
+float line(float d, float w) { return exp(-d * d / (w * w)); }
+
+void main() {
+  vec2 wrist = u_joint[0];
+  vec2 arm = wrist - u_joint[9];
+  arm /= max(length(arm), 1e-4);
+
+  // The palm: from the wrist to every knuckle, its two balls, and the web beside the thumb.
+  float palm = bone(wrist, u_joint[5], 0.021, 0.0115).x;
+  palm = join(palm, bone(wrist, u_joint[9], 0.021, 0.0115).x, 0.012);
+  palm = join(palm, bone(wrist, u_joint[13], 0.022, 0.011).x, 0.012);
+  palm = join(palm, bone(wrist, u_joint[17], 0.024, 0.0105).x, 0.012);
+  palm = join(palm, bone(u_joint[5], u_joint[9], 0.0105, 0.0105).x, 0.01);
+  palm = join(palm, bone(u_joint[13], u_joint[17], 0.0105, 0.01).x, 0.01);
+  palm = join(palm, bone(wrist, u_joint[1], 0.021, 0.018).x, 0.014);
+  palm = join(palm, bone(u_joint[1], u_joint[2], 0.018, 0.0118).x, 0.014);
+  palm = join(palm, bone(mix(u_joint[1], u_joint[2], 0.6), u_joint[5], 0.009, 0.009).x, 0.018);
+  palm = join(palm, bone(wrist, wrist + arm * 0.09, 0.0245, 0.0265).x, 0.02);
+
+  float d = palm;
+  float folds = 0.0;
+  float tips = 0.0;
+  // From the little finger to the thumb, which lies over the others in a fist.
+  for (int f = 4; f >= 0; f--) {
+    int k = 1 + f * 4;
+    float r = f == 0 ? 0.0106 : f == 4 ? 0.008 : 0.0093;
+    // The thumb's first bone is in the palm.
+    vec2 low = f == 0 ? vec2(1.0) : bone(u_joint[k], u_joint[k + 1], r * 1.15, r);
+    vec2 mid = bone(u_joint[k + 1], u_joint[k + 2], r * (f == 0 ? 1.12 : 1.0), r * 0.94);
+    vec2 top = bone(u_joint[k + 2], u_joint[k + 3], r * 0.94, r * 0.76);
+    float finger = min(min(low.x, mid.x), top.x);
+    // Near its knuckle a finger grows out of the palm: no edge there.
+    float own = top.x < min(low.x, mid.x) ? 1.0 : f == 0 ? smoothstep(0.2, 0.9, mid.y) : mid.x < low.x ? 1.0 : smoothstep(0.5, 1.0, low.y);
+    folds = max(folds * (1.0 - (1.0 - smoothstep(-0.002, 0.001, finger)) * own), line(finger, 0.0019) * own);
+    d = join(d, finger, 0.008);
+    tips += line(length(v_p - u_joint[k + 3]), 0.012);
+  }
+
+  // It fades where the arm would begin.
+  float fade = u_light * (1.0 - smoothstep(-0.03, 0.04, dot(v_p - wrist, arm)));
+  float inside = 1.0 - smoothstep(-0.0012, 0.0012, d);
+  // Lit from above, and thin as glass in the middle.
+  vec2 away = vec2(dFdx(d), dFdy(d));
+  float lit = 0.5 + 0.5 * dot(away / max(length(away), 1e-6), vec2(-0.45, 0.89));
+  float rim = line(d + 0.0008, 0.0017) * mix(0.32, 1.0, lit * lit);
+  float body = exp(min(d, 0.0) / 0.0075) * inside * mix(0.45, 1.0, lit);
+  float halo = exp(-max(d, 0.0) / 0.009) * (1.0 - inside);
+
+  vec3 pale = mix(u_colour, vec3(1.0), 0.6);
+  vec3 soft = mix(u_colour, vec3(0.6), 0.16);
+  vec3 c = soft * (0.13 * inside + 0.5 * body + 0.16 * halo);
+  c += pale * (0.8 * rim + 0.3 * folds * inside * mix(0.5, 1.0, lit) + 0.3 * tips * inside * (1.0 - 0.7 * u_shut));
+  // The light it holds: there it plays.
+  float heart = length(v_p);
+  c += pale * (line(heart, 0.004) * 1.6 + line(heart, 0.02) * mix(0.16, 0.6, u_shut));
+  // What is behind shines through, but less through a hand that plays: it would drown in its own light.
+  o = vec4(c, inside * mix(0.4, 0.8, u_shut)) * fade;
 }`;
 
 export const bright = `

@@ -1,4 +1,3 @@
-import { BONES } from "../air/hand.ts";
 import { type Inst, instrument } from "../instruments.ts";
 import { colourAt, type RGB, type World, WORLDS } from "../worlds.ts";
 import { free, type GL, type Program, program, type Swap, swap, type Target, target } from "./gl.ts";
@@ -38,11 +37,13 @@ interface Touch {
 interface Palm {
   x: number;
   y: number;
-  /** Its joints, around the palm. */
+  /** Its joints, in metres around the palm. */
   shape: Float32Array;
   /** The same as last heard, for the shown ones to follow. */
   to: { x: number; y: number; shape: Float32Array };
   closed: boolean;
+  /** The same from 0 to 1, for the light to follow. */
+  shut: number;
   /** How much of it is to be seen, from 0 to 1, and seconds since it was last heard of. */
   light: number;
   age: number;
@@ -80,8 +81,10 @@ const GPU_DISJOINT = 0x8fbb;
 /** A frame this quick leaves room for the next better light, which costs about twice. */
 const ROOMY_MS = 4;
 
-/** Hands in the air are shown smaller than they are: they should not cover what they play. */
-const PALM_SIZE = 0.55;
+/** Short sides that a metre of a hand in the air takes: large enough to be seen from the sofa. */
+const HAND_SIZE = 1.15;
+/** Metres around its joints where there is still light. */
+const HAND_EDGE = 0.045;
 
 const BANDS = 16;
 const DUST_FLOATS = 5;
@@ -145,7 +148,7 @@ export class Stage {
   private settled: boolean;
   private p!: Record<
     | "splat" | "advect" | "curl" | "force" | "divergence" | "pressure" | "gradient" | "copy"
-    | "dustMove" | "dust" | "backdrop" | "scene" | "sprite" | "bright" | "down" | "up" | "develop",
+    | "dustMove" | "dust" | "backdrop" | "scene" | "sprite" | "hand" | "bright" | "down" | "up" | "develop",
     Program
   >;
   private velocity!: Swap;
@@ -257,7 +260,7 @@ export class Stage {
     const to = { x, y, shape };
     const h = this.palms.get(key);
     if (h) Object.assign(h, { to, closed, age: 0 });
-    else this.palms.set(key, { x, y, shape, to, closed, light: 0, age: 0 });
+    else this.palms.set(key, { x, y, shape, to, closed, shut: +closed, light: 0, age: 0 });
   }
 
   twinkle(x: number, y: number) {
@@ -374,6 +377,7 @@ export class Stage {
       h.x += dx;
       h.y += dy;
       h.shape = h.shape.map((v, i) => v + (h.to.shape[i] - v) * form);
+      h.shut += (+h.closed - h.shut) * form;
       if (h.closed) continue;
       const [vx, vy] = [(dx * this.scale[0]) / dt, (dy * this.scale[1]) / dt];
       const fast = Math.min(Math.hypot(vx, vy), 2);
@@ -611,6 +615,7 @@ export class Stage {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
     this.sprites();
+    this.hands();
     p.dust.use();
     this.tex(p.dust, "u_dye", this.dye.read, 0);
     gl.uniform3fv(p.dust.u("u_palette[0]"), palette);
@@ -670,7 +675,13 @@ export class Stage {
       const k = (1 - w.age / w.life) ** 1.6 * 1.1 * w.strength;
       s.push(w.x, w.y, r * 1.14, r * 1.14, ...w.colour.map((c) => (c + 0.05) * k), 1, 0.002 + r * 0.0075, 0);
     }
-    for (const h of this.palms.values()) this.palm(h, s);
+    for (const h of this.palms.values()) {
+      if (h.closed) continue;
+      // The note it would play.
+      const col = Math.min(Math.max(Math.floor(h.x * this.cols), 0), this.cols - 1);
+      const c = colourAt(this.palette, h.x).map((v) => v * 0.03 * h.light);
+      s.push((col + 0.5) / this.cols, 0.5, (0.5 / this.cols) * this.scale[0], this.scale[1] / 2, ...c, 2, h.y * 2 - 1, 0);
+    }
     for (const t of this.touches.values()) {
       const r = instrument(t.inst).look.wide * (3 + 0.25 * Math.sin(t.age * 6));
       const c = this.tint(t.x, t.inst);
@@ -685,28 +696,29 @@ export class Stage {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, s.length / 10);
   }
 
-  /** A hand in the air, as stars at its joints with threads between, and light on the note it would play. */
-  private palm(h: Palm, s: number[]) {
-    const [sx, sy] = this.scale;
-    const c = colourAt(this.palette, h.x);
-    const lit = (k: number, white: number) => c.map((v) => (v * (1 - white) + white) * k * h.light * (h.closed ? 0.6 : 1));
-    if (!h.closed) {
-      const col = Math.min(Math.max(Math.floor(h.x * this.cols), 0), this.cols - 1);
-      s.push((col + 0.5) / this.cols, 0.5, (0.5 / this.cols) * sx, sy / 2, ...lit(0.03, 0), 2, h.y * 2 - 1, 0);
-    }
-    const at = (k: number, i: number) => (i ? h.y : h.x) + h.shape[k * 2 + i] * PALM_SIZE;
-    for (const [a, b] of BONES) {
-      const [hx, hy] = [((at(b, 0) - at(a, 0)) * sx) / 2, ((at(b, 1) - at(a, 1)) * sy) / 2];
-      s.push(
-        (at(a, 0) + at(b, 0)) / 2, (at(a, 1) + at(b, 1)) / 2, Math.abs(hx) + 0.007, Math.abs(hy) + 0.007,
-        ...lit(0.2, 0.25), 4, hx, hy,
+  /** Hands in the air. */
+  private hands() {
+    if (!this.palms.size) return;
+    const { gl, p } = this;
+    p.hand.use();
+    gl.bindVertexArray(this.empty);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform2fv(p.hand.u("u_scale"), this.scale);
+    gl.uniform1f(p.hand.u("u_size"), HAND_SIZE);
+    for (const h of this.palms.values()) {
+      const [xs, ys] = [0, 1].map((i) => h.shape.filter((_, k) => k % 2 === i));
+      gl.uniform2f(p.hand.u("u_at"), h.x, h.y);
+      gl.uniform4f(
+        p.hand.u("u_box"),
+        Math.min(...xs) - HAND_EDGE, Math.min(...ys) - HAND_EDGE, Math.max(...xs) + HAND_EDGE, Math.max(...ys) + HAND_EDGE,
       );
+      gl.uniform2fv(p.hand.u("u_joint[0]"), h.shape);
+      gl.uniform3fv(p.hand.u("u_colour"), colourAt(this.palette, h.x));
+      gl.uniform1f(p.hand.u("u_light"), h.light);
+      gl.uniform1f(p.hand.u("u_shut"), h.shut);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
-    for (let k = 0; k < h.shape.length / 2; k++) {
-      const tip = k > 0 && k % 4 === 0;
-      const r = tip ? 0.026 : 0.015;
-      s.push(at(k, 0), at(k, 1), r, r, ...lit(tip ? 0.85 : 0.5, 0.5), 0, 0, 0);
-    }
+    gl.blendFunc(gl.ONE, gl.ONE);
   }
 
   // ---- Setting up
@@ -806,6 +818,7 @@ export class Stage {
       backdrop: program(gl, s, glsl.backdrop),
       scene: program(gl, s, glsl.scene),
       sprite: program(gl, glsl.spriteV, glsl.spriteF),
+      hand: program(gl, glsl.handV, glsl.handF),
       bright: program(gl, s, glsl.bright),
       down: program(gl, s, glsl.down),
       up: program(gl, s, glsl.up),

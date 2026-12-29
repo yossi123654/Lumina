@@ -8,13 +8,7 @@ export interface Looked {
   side: number;
 }
 
-export const JOINTS = 21;
 const KNUCKLES = [5, 9, 13, 17];
-/** Joints that a bone links. */
-export const BONES = [
-  [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12],
-  [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20],
-] as const;
 
 /**
  * 0 for an open hand, 1 for a fist: by how close the fingertips are to the wrist, or by how
@@ -43,8 +37,44 @@ export function palm(at: ArrayLike<number>): [number, number] {
  * and one that tips towards the camera is short: the larger of the two answers is right.
  */
 export function metre(at: ArrayLike<number>): number {
+  const [wide, long] = span(at);
+  return Math.max(long / 0.094, wide / 0.066);
+}
+
+/** How wide and how long a palm looks, whichever way it points. */
+export function span(at: ArrayLike<number>): [wide: number, long: number] {
   const far = (a: number, b: number) => Math.hypot(at[a * 2] - at[b * 2], at[a * 2 + 1] - at[b * 2 + 1]);
-  return Math.max(far(0, 9) / 0.094, far(5, 17) / 0.066);
+  return [far(5, 17), far(0, 9)];
+}
+
+/** From the wrist to the middle knuckle, as a direction. */
+function up(at: ArrayLike<number>): [number, number] {
+  const [x, y] = [at[18] - at[0], at[19] - at[1]];
+  const long = Math.hypot(x, y) || 1;
+  return [x / long, y / long];
+}
+/** How far the index finger's knuckle is to the right of the little finger's, for a hand that points up. */
+export function across(at: ArrayLike<number>): number {
+  const [x, y] = up(at);
+  return (at[10] - at[34]) * y - (at[11] - at[35]) * x;
+}
+
+/** Metres that a palm is at least shown wide. */
+const THIN = 0.05;
+/**
+ * Fans out a hand that is seen from its edge, finger by finger: that thin it would not look
+ * like one, and the tracker often takes a fist for it. `side` is above zero when its index
+ * finger belongs on the right, and below when on the left.
+ */
+export function broad(at: Float32Array, side: number): Float32Array {
+  const is = across(at);
+  const by = (side < 0 ? Math.min(is, -THIN) : Math.max(is, THIN)) - is;
+  const [x, y] = up(at);
+  return at.map((v, i) => {
+    const k = i >> 1;
+    const share = !k ? 0 : k < 5 ? 0.1 + 0.1 * k : 0.5 - Math.floor((k - 5) / 4) / 3;
+    return v + by * share * (i % 2 ? -x : y);
+  });
 }
 
 /** How closed a hand must be to land, and below what it lifts again. */

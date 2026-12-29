@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { smaller } from "./flow.ts";
-import { closed, Grip, type Looked, metre, palm } from "./hand.ts";
+import { across, broad, closed, Grip, type Looked, metre, palm, span } from "./hand.ts";
 import { Reach } from "./reach.ts";
 import { scene } from "./scene.ts";
 import { type Seen, type Tile, Watcher } from "./watcher.ts";
@@ -29,8 +29,8 @@ interface Player {
   /** Of the palm in the camera's picture of 1280 by 720, and how closed it is. Nothing while it is out of sight. */
   (ms: number): { x: number; y: number; shut: number } | undefined;
 }
-/** Plays a scene of so many seconds, with trackers that take `slow` milliseconds a look. */
-function play(players: Player[], seconds: number, { size = 366, slow = 75, trackers = 2 } = {}) {
+/** Plays a scene of so many seconds, with trackers that take `slow` milliseconds a look. One look in `poor` sees a hand far too thin, or even its other side. */
+function play(players: Player[], seconds: number, { size = 366, slow = 75, trackers = 2, poor = 0, thin = (_ms: number): number => 0.25 } = {}) {
   const w = new Watcher(1280, 720, trackers);
   const busy: { until: number; tile: Tile; taken: number }[] = [];
   /** Where each tracker expects its hand, as the real one does. */
@@ -49,9 +49,10 @@ function play(players: Player[], seconds: number, { size = 366, slow = 75, track
     seats[i] = hand && [hand.u, hand.v];
     if (!hand) return;
     const j = joints(hand.shut);
+    const narrow = poor && looks % poor === 0 ? thin(taken) : 1;
     const wobble = (k: number) => 0.003 * Math.sin(taken * 0.7 + k * 2.1);
     return {
-      at: j.flatMap(([x, y], k) => [hand.u + ((x - PX + wobble(k)) * size) / tile.side, hand.v + ((y - PY + wobble(k + 40)) * size) / tile.side]),
+      at: j.flatMap(([x, y], k) => [hand.u + (((x - PX) * narrow + wobble(k)) * size) / tile.side, hand.v + ((y - PY + wobble(k + 40)) * size) / tile.side]),
       real: j.flat(),
       side: 1,
     };
@@ -146,6 +147,44 @@ test("a hand is found, and shown where it is although a look takes much longer t
   const { middle, most } = error(later.map((s) => [at(s.ms).x, s.hands[0].x]));
   // At the sofa 366 pixels are a metre: 5 mm in the middle, and rarely 15.
   assert.ok(middle < 2 && most < 5.5, `off by ${middle.toFixed(1)} and ${most.toFixed(1)} pixels`);
+});
+
+test("a hand is shown in its own shape, mirrored and upright, from near and from far", () => {
+  const real = joints(0);
+  for (const size of [300, 366, 600]) {
+    const { shown } = play([() => ({ x: 640, y: 360, shut: 0 })], 2.5, { size });
+    const hand = shown.at(-1)!.hands[0];
+    assert.ok(hand, `none at ${size}`);
+    const off = real.flatMap(([x, y], k) => [hand.joints[k * 2] + (x - PX), hand.joints[k * 2 + 1] + (y - PY)]);
+    // Each look is off by up to 3 mm in this test, and so is what its size is taken from.
+    assert.ok(Math.max(...off.map(Math.abs)) < 0.011, `${size}: ${off.map((v) => Math.round(v * 1000))} mm`);
+  }
+});
+
+test("a hand seen from its edge is still shown as a hand, with the thumb where it was", () => {
+  for (const turn of [0, 0.7, 2.4]) {
+    const seen = (thin: number) =>
+      Float32Array.from(joints(1).flatMap(([x, y]) => [x * thin * Math.cos(turn) + y * Math.sin(turn), x * thin * Math.sin(turn) - y * Math.cos(turn)]));
+    const front = across(seen(1));
+    assert.deepEqual(broad(seen(1), front), seen(1), "one seen from the front stays as it is");
+    for (const thin of [0.3, 0.02, -0.2]) {
+      const wide = across(broad(seen(thin), front));
+      assert.ok(Math.sign(wide) === Math.sign(front) && Math.abs(Math.abs(wide) - 0.05) < 0.002, `${turn} ${thin}: ${wide}`);
+    }
+  }
+});
+
+test("a poor look now and then does not squash the hand", () => {
+  // It moves its fingers, so that it is looked at often.
+  const at = (ms: number) => ({ x: 640, y: 360, shut: 0.2 + 0.2 * Math.sin(ms / 90) });
+  for (const thin of [0.25, -1]) {
+    const { shown } = play([at], 5, { poor: 7, thin: () => thin });
+    const wide = shown.filter((s) => s.ms > 1500 && s.hands.length).map((s) => span(s.hands[0].joints)[0]);
+    assert.ok(wide.length > 50 && Math.min(...wide) > 0.045, `${thin}: down to ${(Math.min(...wide) * 1000).toFixed(0)} mm`);
+  }
+  const { shown } = play([at], 3, { poor: 1, thin: (ms) => (ms < 1500 ? 1 : -1) });
+  const side = (ms: number) => Math.sign(across(shown.findLast((s) => s.ms < ms)!.hands[0].joints));
+  assert.ok(side(1500) === -1 && side(1600) === -1 && side(2200) === 1, "one that has turned round is shown so, but not at once");
 });
 
 test("closing the hand touches and opening it lets go, within a look or two", () => {

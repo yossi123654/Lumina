@@ -1,5 +1,5 @@
 import { covered, type Grey, type Patch, search, settle } from "./flow.ts";
-import { closed, Grip, JOINTS, type Looked, metre, palm } from "./hand.ts";
+import { across, broad, closed, Grip, type Looked, metre, palm, span } from "./hand.ts";
 import { Reach } from "./reach.ts";
 
 /** A square of the camera's picture, in its pixels. It may hang over an edge. */
@@ -18,7 +18,7 @@ export interface Seen {
   y: number;
   /** Closed: it touches. */
   on: boolean;
-  /** x and y of its 21 joints, around the palm. */
+  /** x and y of its 21 joints, in metres around the palm: a hand keeps its shape whatever the screen's. */
   joints: Float32Array;
 }
 
@@ -31,6 +31,11 @@ interface Hand {
   vy: number;
   /** Around the palm. */
   joints: Float32Array;
+  /** The same as it is shown: in metres, mirrored, and upwards. */
+  shape: Float32Array;
+  /** On which side its index finger is shown: 1 for the right and -1 for the left. And how many looks in a row disagreed. */
+  side: number;
+  turned: number;
   metre: number;
   /** Which of the smaller pictures it is searched in, and what of it. */
   level: number;
@@ -161,7 +166,7 @@ export class Watcher {
       return;
     }
     const h: Hand = was ?? {
-      key: `air${++this.count}`, x, y, vx: 0, vy: 0, joints: at, metre: m, level: 0,
+      key: `air${++this.count}`, x, y, vx: 0, vy: 0, joints: at, shape: at, side: 0, turned: 0, metre: m, level: 0,
       rough: { x: new Int16Array(0), y: new Int16Array(0) }, fine: { x: new Int16Array(0), y: new Int16Array(0) },
       fingers: { x: new Int16Array(0), y: new Int16Array(0) }, known: new Uint8Array(0), change: 0, stirred: true, grip: new Grip(), seat: [0.5, 0.5], missed: 0, twin: 0, slip: [0, 0], trail: [], shown: [NaN, NaN],
     };
@@ -171,6 +176,20 @@ export class Watcher {
     const [ox, oy] = [h.x + h.slip[0], h.y + h.slip[1]];
     h.joints = at.map((v, k) => v - (k % 2 ? y : x));
     h.metre = was ? h.metre * 0.6 + m * 0.4 : m;
+    const flat = h.joints.map((v) => -v / h.metre);
+    const is = across(flat);
+    h.side ||= is < 0 ? -1 : 1;
+    // A fist is easily taken for its other side. Only a hand that stays so has turned round.
+    h.turned = h.side * is < -0.03 ? h.turned + 1 : 0;
+    const over = h.turned > 3;
+    if (over) [h.side, h.turned] = [-h.side, 0];
+    const shape = broad(flat, h.side);
+    // Fingers may be anywhere, but a palm hardly changes from look to look. Where it seems to,
+    // the look was a poor one, as happens with fists, and counts for less.
+    const [wide, long] = span(shape);
+    const [w, l] = span(h.shape);
+    const trust = was && !over ? clamp(0.01 / Math.max(Math.abs(wide - w), Math.abs(long - l), 1e-6), 0.25, 1) : 1;
+    h.shape = shape.map((v, k) => h.shape[k] + (v - h.shape[k]) * trust);
     this.outline(h);
     // From the picture it was seen in to the newest one.
     [h.x, h.y] = [x, y];
@@ -203,10 +222,7 @@ export class Watcher {
       // A hand that rests trembles a little: the note under it should not.
       const keep = (was: number, is: number, by: number) => (was === was ? clamp(was, is - by, is + by) : is);
       h.shown = [keep(h.shown[0], x, 0.004), keep(h.shown[1], y, 0.006)];
-      const joints = new Float32Array(JOINTS * 2);
-      for (let k = 0; k < JOINTS * 2; k += 2)
-        joints.set(this.reach.place(px + h.joints[k], py + h.joints[k + 1]).map((v, d) => v - (d ? y : x)), k);
-      return { key: h.key, x: clamp(h.shown[0], 0, 1), y: clamp(h.shown[1], 0, 1), on: h.grip.on, joints };
+      return { key: h.key, x: clamp(h.shown[0], 0, 1), y: clamp(h.shown[1], 0, 1), on: h.grip.on, joints: h.shape };
     });
   }
 
