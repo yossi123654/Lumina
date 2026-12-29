@@ -1,19 +1,85 @@
-# Lumina
+<p align="center">
+  <a href="https://lumina-delta-lac-67.vercel.app"><img src="docs/images/lumina.webp" alt="Lumina" width="100%"></a>
+</p>
 
-A screen you play like an instrument. Every touch is a note and a burst of light, notes
-always fit together, and what you play can repeat as a loop while you add to it. Made for a
-big touch screen; phones and tablets play too.
+<h3 align="center">A screen you play like an instrument.</h3>
 
-**Play it now: [lumina-delta-lac-67.vercel.app](https://lumina-delta-lac-67.vercel.app)**
+<p align="center">
+  Every touch is a note and a burst of light.<br>
+  The notes always fit together, and a loop<br>
+  keeps what you play while you add to it.
+</p>
 
-## Play
+<p align="center">
+  <a href="https://lumina-delta-lac-67.vercel.app"><b>Play Lumina&nbsp;&nbsp;→</b></a>
+</p>
 
-- **The small light** at the bottom is all that stays on the picture. Touch it for instruments,
-  worlds and loops. The menu closes by itself, or when you play on.
+<p align="center">
+  <sub>Opens in your browser. No account, nothing to install.<br>Made for a big touch screen; phones and tablets play too.</sub>
+</p>
+
+<br>
+
+<h2 align="center">Four worlds</h2>
+
+<p align="center">Each has its own light, key, tempo and instruments.</p>
+
+<p align="center">
+  <img src="docs/images/space.webp" alt="Space: violet and amber light among stardust, with glowing harp strings" width="49%">
+  <img src="docs/images/ocean.webp" alt="Ocean: five turquoise and green swirls under fine rings on the water" width="49%">
+  <img src="docs/images/neon.webp" alt="Neon: blue, violet and pink light crossing in front of glowing bars" width="49%">
+  <img src="docs/images/fire.webp" alt="Fire: red and golden flames rising along guitar strings over embers" width="49%">
+</p>
+
+<div align="center">
+
+| Space | Ocean | Neon | Fire |
+| :---: | :---: | :---: | :---: |
+| A minor | D major | E minor | D Freygish |
+| 84 bpm | 76 bpm | 112 bpm | 96 bpm |
+
+</div>
+
+<br>
+
+<h2 align="center">Twelve instruments, one small light</h2>
+
+<p align="center">
+  A small light at the bottom is all that stays on the picture.<br>
+  Touch it for instruments, worlds and loops. Play on, and the menu is gone.
+</p>
+
+<p align="center">
+  <img src="docs/images/menu.webp" alt="The open menu: twelve instruments, four worlds, and the buttons for loops, sound and camera" width="100%">
+</p>
+
+<p align="center">
+  Slide along a harp and every string is struck. Slide on a violin and the note bends.<br>
+  Ten fingers play ten notes, and several people can play at once.
+</p>
+
+<br>
+
+<h2 align="center">Without touching</h2>
+
+<p align="center">
+  With a camera, you play in the air.<br>
+  Raise a hand, close it to play, move it to slide, open it to stop.<br>
+  The camera's pictures stay on your device.
+</p>
+
+<br>
+
+<h2 align="center">The details</h2>
+
+<details>
+<summary><b>How to play</b></summary>
+
+<br>
+
 - **Touch** plays a note. Right is higher, up is brighter, and on most instruments also louder.
   **Slide** to move through the notes.
-- **Ten fingers** play ten notes, and several people can play at once.
-- **Worlds**: Space, Ocean, Neon and Fire each have their own light, key, tempo and instruments.
+- **The small light** opens the menu. It closes by itself, or when you play on.
 - **Twelve instruments**: synth, piano, harp, guitar, violin, flute, choir, handpan, chords,
   bass, drums and hand drums. Each has its own light too, and the waves of a touch bend the
   picture like water. Sliding strikes every string of a harp or key of a piano, and bends a
@@ -28,10 +94,9 @@ big touch screen; phones and tablets play too.
   file should go; other devices put it with your downloads. When you walk away or hide the page,
   the file is saved by itself; while a loop plays on, after ten minutes without a touch. An iPhone
   or iPad cannot do that: there it waits for you to press the button.
-- **The hand button** lets you play in the air, with a camera. Raise a hand, close it to play,
-  move it to slide, open it to stop. Two hands play at a time, or one on a small device. A
-  hand that closes on the small light opens the menu, and on a button presses it. Only full
-  screen needs a real touch: browsers insist.
+- **The hand button** lets you play in the air. Two hands play at a time, or one on a small
+  device. A hand that closes on the small light opens the menu, and on a button presses it. Only
+  full screen needs a real touch: browsers insist.
 - **Keyboard**: the row from A to ; plays one note after another, and the row from Q to P goes on
   from there, as far as there are notes: a small window has fewer, and so have chords, bass and
   drums. 1 to 0, - and = choose the instrument, Space records, Escape closes the menu.
@@ -41,46 +106,12 @@ is kept too: after a reload, Undo brings it back, until you record a new one.
 
 Left alone for a minute and a half with no loop playing, it returns to its title.
 
-## Run it yourself
+</details>
 
-Needs [Node](https://nodejs.org) 22.18 or newer.
+<details>
+<summary><b>In the air</b></summary>
 
-    npm install
-    npm run dev       # while changing it: http://localhost:5190
-    npm run show      # the finished app, for this PC and others on the same Wi-Fi (port 5191)
-    npm test          # notes, tempo, loops, tuning, following hands, what is remembered, and offline use
-
-`npm run show` prints the address to open on a phone, tablet or big screen. Windows may ask
-once to let Node through the firewall: allow private networks only.
-
-Browsers allow the camera, installing the app, using it offline, keeping the screen awake and,
-on an iPhone or iPad, the question where a sound file should go only on `localhost` or an `https`
-address, such as the one at the top. Over plain Wi-Fi everything else works. After one visit with the
-internet it opens without; only the files for the camera have to be used once.
-
-## Online
-
-The address at the top is served by [Vercel](https://vercel.com), from this repository. A push to `main`
-is built and goes live by itself. A push to another branch gets an address of its own to try it
-on, which asks for a Vercel login. Vercel finds the settings by itself: `npm run build` makes the
-app, and `dist` holds it. There is no server behind it, and nothing secret to set up.
-
-What is remembered, and an installed app, belong to one address: at another they start afresh.
-
-## On a big screen
-
-- Press the full-screen button. A touch screen connected to a PC must reach it by USB as
-  well as HDMI, or touches do not arrive.
-- Sound over Bluetooth comes late, often by a fifth of a second. Use a cable or the screen's
-  own speakers.
-- If chords of three or more fingers stop, or the window jumps away, the system takes them for
-  its own gestures. On Windows 11 turn off "Three- and four-finger touch gestures" under
-  Settings, Bluetooth & devices, Touch. On an iPad turn off the gestures for four and five
-  fingers under Settings, Multitasking & Gestures.
-- The light starts at a middle quality, goes up when the graphics chip has room to spare and
-  down when it cannot keep up. To fix it, add `?light=low`, `mid` or `high` to the address.
-
-## In the air
+<br>
 
 - Stand or sit about 1 to 3.5 metres from the camera, with light on you and not behind you.
   Where you raise your first hand becomes the middle of the screen, or a bit beside it.
@@ -95,7 +126,68 @@ What is remembered, and an installed app, belong to one address: at another they
   away. The hand tracker would report how it is used to Google once a minute. Lumina blocks
   that: see `src/air/look.worker.ts`.
 
-## How it is made
+</details>
+
+<details>
+<summary><b>On a big screen</b></summary>
+
+<br>
+
+- Press the full-screen button. A touch screen connected to a PC must reach it by USB as
+  well as HDMI, or touches do not arrive.
+- Sound over Bluetooth comes late, often by a fifth of a second. Use a cable or the screen's
+  own speakers.
+- If chords of three or more fingers stop, or the window jumps away, the system takes them for
+  its own gestures. On Windows 11 turn off "Three- and four-finger touch gestures" under
+  Settings, Bluetooth & devices, Touch. On an iPad turn off the gestures for four and five
+  fingers under Settings, Multitasking & Gestures.
+- The light starts at a middle quality, goes up when the graphics chip has room to spare and
+  down when it cannot keep up. To fix it, add `?light=low`, `mid` or `high` to the address.
+
+</details>
+
+<details>
+<summary><b>Run it yourself</b></summary>
+
+<br>
+
+Needs [Node](https://nodejs.org) 22.18 or newer.
+
+    npm install
+    npm run dev       # while changing it: http://localhost:5190
+    npm run show      # the finished app, for this PC and others on the same Wi-Fi (port 5191)
+    npm test          # notes, tempo, loops, tuning, following hands, what is remembered, and offline use
+
+`npm run show` prints the address to open on a phone, tablet or big screen. Windows may ask
+once to let Node through the firewall: allow private networks only.
+
+Browsers allow the camera, installing the app, using it offline, keeping the screen awake and,
+on an iPhone or iPad, the question where a sound file should go only on `localhost` or an `https`
+address, such as [the one online](https://lumina-delta-lac-67.vercel.app). Over plain Wi-Fi
+everything else works. After one visit with the internet it opens without; only the files for the
+camera have to be used once.
+
+</details>
+
+<details>
+<summary><b>Online</b></summary>
+
+<br>
+
+[lumina-delta-lac-67.vercel.app](https://lumina-delta-lac-67.vercel.app) is served by
+[Vercel](https://vercel.com), from this repository. A push to `main` is built and goes live by
+itself. A push to another branch gets an address of its own to try it on, which asks for a Vercel
+login. Vercel finds the settings by itself: `npm run build` makes the app, and `dist` holds it.
+There is no server behind it, and nothing secret to set up.
+
+What is remembered, and an installed app, belong to one address: at another they start afresh.
+
+</details>
+
+<details>
+<summary><b>How it is made</b></summary>
+
+<br>
 
 Plain TypeScript, WebGL 2 and Web Audio. Beside the font there is one library, for finding
 hands. It loads only when the camera is first used.
@@ -111,6 +203,7 @@ hands. It loads only when the camera is first used.
 | `src/main.ts`, `src/ui.ts` | Fingers, keys, buttons, and hands in the air |
 | `src/keep.ts` | What outlives the page: the last choices, the last loop, and sound files |
 | `public/sw.js` | Opens the app without the internet |
+| `docs/images/` | The pictures on this page: the app itself, played with `?light=high` |
 
 Sound is planned about 0.13 s ahead on the audio clock, so a busy picture cannot make the
 music stumble; a live touch skips that and plays at once. The light is drawn on a thread of
@@ -120,7 +213,15 @@ on another during the first seconds. Until one is ready, the world's synth plays
 The hand tracker needs longer than a camera's picture lasts. So it looks only when fingers
 move, or a few times a second, and in between each hand is followed by how its pixels move.
 
-The font is [Jost](https://github.com/indestructible-type/Jost), under the SIL Open Font License.
-Hands are found by [MediaPipe](https://github.com/google-ai-edge/mediapipe) and its hand
-model, by Google, under the Apache License 2.0.
 `npm run icons` draws the app's icons again.
+
+</details>
+
+<br>
+
+<p align="center">
+  <sub>
+    Set in <a href="https://github.com/indestructible-type/Jost">Jost</a>, under the SIL Open Font License.<br>
+    Hands are found by <a href="https://github.com/google-ai-edge/mediapipe">MediaPipe</a> and its hand model, by Google, under the Apache License 2.0.
+  </sub>
+</p>
