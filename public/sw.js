@@ -10,11 +10,17 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
   const ask = async () => {
     const answer = await fetch(e.request);
-    if (answer.ok) {
-      const store = await caches.open(STORE);
-      await store.put(e.request, answer.clone());
-    }
-    return answer;
+    if (!answer.ok) return answer;
+    // Read whole first: a file of many megabytes that is kept while it still arrives can get stuck.
+    const body = await answer.arrayBuffer();
+    const headers = new Headers(answer.headers);
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+    const copy = () => new Response(body, { status: answer.status, headers });
+    const keep = async () => (await caches.open(STORE)).put(e.request, copy());
+    // The page does not wait for that. If it fails, as on a full disk, the file can still be used.
+    e.waitUntil(keep().catch((why) => console.warn("Not kept for offline use:", e.request.url, why)));
+    return copy();
   };
   const kept = () => caches.match(e.request, { ignoreVary: true });
   e.respondWith(

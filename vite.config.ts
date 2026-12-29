@@ -5,4 +5,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   server: { port: 5190, strictPort: true },
   preview: { port: 5191, strictPort: true },
+  // The hand tracker loads the rest of itself as a module.
+  worker: { format: "es" },
+  optimizeDeps: { include: ["@mediapipe/tasks-vision"] },
 });

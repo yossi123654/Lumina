@@ -361,7 +361,7 @@ void main() {
   o = vec4(c, 1.0);
 }`;
 
-/** Halos under fingers, rings of a wave, the beam of a note, and a plucked string. */
+/** Halos under fingers, rings of a wave, the beam of a note, a plucked string, and the bones of a hand in the air. */
 export const spriteV = `
 layout(location = 0) in vec4 a_box;
 layout(location = 1) in vec3 a_colour;
@@ -396,6 +396,11 @@ void main() {
   } else if (v_kind.x < 2.5) {
     float y = v_local.y - v_kind.y;
     a = exp(-v_local.x * v_local.x * 7.0) * (1.0 - smoothstep(0.6, 1.0, abs(v_local.x))) * exp(-y * y * 2.2);
+  } else if (v_kind.x > 3.5) {
+    vec2 p = v_local * v_half;
+    float t = clamp(dot(p, v_kind.yz) / max(dot(v_kind.yz, v_kind.yz), 1e-7), -1.0, 1.0);
+    float w = length(p - v_kind.yz * t) / 0.0021;
+    a = exp(-w * w);
   } else {
     // Pulled aside most where it was plucked, and tied at both ends.
     float y = v_local.y * 0.5 + 0.5;

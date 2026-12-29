@@ -22,6 +22,8 @@ export class Lights {
   /** Shows the columns to play in. */
   guide = 0;
   cols = 12;
+  /** Leaves the computer to something else: 1 for simple light, 2 for fewer pictures too. */
+  spare = 0;
   quality = "";
   private calls: Call[] = [];
   private waited = 0;
@@ -61,6 +63,7 @@ export class Lights {
   down = (...a: Parameters<Stage["down"]>) => void this.calls.push(["down", ...a]);
   move = (...a: Parameters<Stage["move"]>) => void this.calls.push(["move", ...a]);
   up = (...a: Parameters<Stage["up"]>) => void this.calls.push(["up", ...a]);
+  hand = (...a: Parameters<Stage["hand"]>) => void this.calls.push(["hand", ...a]);
   twinkle = (...a: Parameters<Stage["twinkle"]>) => void this.calls.push(["twinkle", ...a]);
   beat = (...a: Parameters<Stage["beat"]>) => void this.calls.push(["beat", ...a]);
   setWorld = (...a: Parameters<Stage["setWorld"]>) => void this.calls.push(["setWorld", ...a]);
@@ -68,11 +71,11 @@ export class Lights {
 
   /** Tells what happened since the last time. */
   frame(dt: number, level: number, bands: Float32Array, ease: boolean) {
-    const { form, guide, cols, calls } = this;
-    const news: News = { level, bands, form, guide, cols, ease };
+    const { form, guide, cols, spare, calls } = this;
+    const news: News = { level, bands, form, guide, cols, spare, ease };
     this.waited += dt;
     if (this.worker) this.worker.postMessage({ calls, news } satisfies Order);
-    else if (ease && ++this.count % 4) return;
+    else if ((ease && ++this.count % 4) || (spare > 1 && this.waited < 0.028)) return;
     else if (this.stage) {
       carryOut(this.stage, calls);
       this.stage.frame({ ...news, dt: this.waited });

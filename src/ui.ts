@@ -7,6 +7,8 @@ const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElem
 
 /** An open menu that nobody touches leaves the picture free again. */
 const IDLE_MS = 9000;
+/** Hands in the air play on while another hand is busy with the menu. */
+const BUSY_MS = 3500;
 
 const ICONS: Record<Inst, string> = {
   synth: '<path d="M3 15c3 0 3-7 6-7s3 8 6 8 3-6 6-6" />',
@@ -67,15 +69,24 @@ function press(button: HTMLElement, act: () => void) {
   });
 }
 
+interface Listener {
+  world(w: World): void;
+  inst(i: Inst): void;
+  /** To play without touching, where that is possible. */
+  air?(): void;
+}
+
 export class Controls {
   inst: Inst = "synth";
   private engine: Engine;
-  private on: { world(w: World): void; inst(i: Inst): void };
+  private on: Listener;
   private hintTimer = 0;
   private idle = 0;
+  /** When the menu was last used. */
+  private used = -1e9;
   private shown = "";
 
-  constructor(engine: Engine, on: { world(w: World): void; inst(i: Inst): void }) {
+  constructor(engine: Engine, on: Listener) {
     this.engine = engine;
     this.on = on;
     for (const w of WORLDS) {
@@ -112,6 +123,12 @@ export class Controls {
       engine.setBacking(!engine.backing);
       el("band").setAttribute("aria-pressed", String(engine.backing));
     });
+    if (on.air)
+      press(el("air"), () => {
+        this.open(false);
+        on.air!();
+      });
+    else el("air").remove();
     if (document.fullscreenEnabled)
       press(el("full"), () => {
         this.open(false);
@@ -135,7 +152,12 @@ export class Controls {
     if (!on && inside) el("spark").focus();
     this.stay();
   }
+  /** Closes the menu, unless someone is busy with it. */
+  leave() {
+    if (performance.now() - this.used > BUSY_MS) this.open(false);
+  }
   private stay() {
+    this.used = performance.now();
     clearTimeout(this.idle);
     if (this.isOpen) this.idle = window.setTimeout(() => this.open(false), IDLE_MS);
   }
@@ -161,6 +183,39 @@ export class Controls {
     const first = !looper.count;
     looper.record();
     if (first) this.hint("Play now. It comes back every four bars. Touch the red light to stop.", 6000);
+  }
+
+  /** Shows whether the camera is on. */
+  camera(on: boolean) {
+    document.body.classList.toggle("air", on);
+    el("air").setAttribute("aria-pressed", String(on));
+  }
+
+  /** The button that a hand in the air is at, with room to spare: it cannot be felt. */
+  near(x: number, y: number): HTMLButtonElement | undefined {
+    const [px, py] = [x * innerWidth, (1 - y) * innerHeight];
+    let least = Math.max(40, innerHeight * 0.05);
+    let best: HTMLButtonElement | undefined;
+    for (const b of el("dock").querySelectorAll<HTMLButtonElement>(this.isOpen ? "button" : "#spark")) {
+      // Only a finger may open the full screen: browsers insist.
+      if (b.disabled || (b.id === "full" && !document.fullscreenElement)) continue;
+      const r = b.getBoundingClientRect();
+      const far = Math.hypot(Math.max(r.left - px, px - r.right, 0), Math.max(r.top - py, py - r.bottom, 0));
+      if (far < least) [best, least] = [b, far];
+    }
+    return best;
+  }
+  /** Lights up the buttons that hands in the air are at. */
+  point(at: ReadonlySet<HTMLElement>) {
+    for (const b of el("dock").querySelectorAll<HTMLElement>("[data-near]")) if (!at.has(b)) delete b.dataset.near;
+    for (const b of at) b.dataset.near = "";
+    if (at.size) this.stay();
+  }
+  /** Presses one for a hand in the air. */
+  press(b: HTMLElement) {
+    b.dataset.held = "";
+    setTimeout(() => delete b.dataset.held, 180);
+    b.click();
   }
 
   private choice(group: string, id: string, html: string) {

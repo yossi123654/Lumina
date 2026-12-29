@@ -1,3 +1,4 @@
+import { BONES } from "../air/hand.ts";
 import { type Inst, instrument } from "../instruments.ts";
 import { colourAt, type RGB, type World, WORLDS } from "../worlds.ts";
 import { free, type GL, type Program, program, type Swap, swap, type Target, target } from "./gl.ts";
@@ -33,6 +34,19 @@ interface Touch {
   turn: number;
   age: number;
 }
+/** A hand in front of the camera. */
+interface Palm {
+  x: number;
+  y: number;
+  /** Its joints, around the palm. */
+  shape: Float32Array;
+  /** The same as last heard, for the shown ones to follow. */
+  to: { x: number; y: number; shape: Float32Array };
+  closed: boolean;
+  /** How much of it is to be seen, from 0 to 1, and seconds since it was last heard of. */
+  light: number;
+  age: number;
+}
 interface Wave {
   x: number;
   y: number;
@@ -66,6 +80,9 @@ const GPU_DISJOINT = 0x8fbb;
 /** A frame this quick leaves room for the next better light, which costs about twice. */
 const ROOMY_MS = 4;
 
+/** Hands in the air are shown smaller than they are: they should not cover what they play. */
+const PALM_SIZE = 0.55;
+
 const BANDS = 16;
 const DUST_FLOATS = 5;
 
@@ -85,6 +102,8 @@ export interface Frame {
   form: number;
   guide: number;
   cols: number;
+  /** Leaves the computer to something else: 1 for simple light, 2 for fewer pictures too. */
+  spare: number;
 }
 
 type Canvas = HTMLCanvasElement | OffscreenCanvas;
@@ -105,7 +124,7 @@ export function canDraw(canvas: () => Canvas): boolean {
   }
 }
 
-type Verb = "down" | "move" | "up" | "twinkle" | "beat" | "setWorld" | "excuse" | "resize" | "spell";
+type Verb = "down" | "move" | "up" | "hand" | "twinkle" | "beat" | "setWorld" | "excuse" | "resize" | "spell";
 /** Something to do before the next frame. */
 export type Call = { [V in Verb]: [V, ...Parameters<Stage[V]>] }[Verb];
 export function carryOut(stage: Stage, calls: readonly Call[]) {
@@ -156,6 +175,7 @@ export class Stage {
   private rises = 0;
 
   private touches = new Map<string, Touch>();
+  private palms = new Map<string, Palm>();
   private waves: Wave[] = [];
   private beams: Beam[] = [];
   private swings: Swing[] = [];
@@ -175,6 +195,8 @@ export class Stage {
   private spent = 0;
   /** Seconds a frame took before the last step down; 0 when none is on trial. */
   private before = 0;
+  /** The quality to go back to once nothing has to be spared. */
+  private usual = -1;
 
   constructor(canvas: Canvas, { size, calm, light }: Setting) {
     this.canvas = canvas;
@@ -228,6 +250,14 @@ export class Stage {
     this.touches.delete(key);
     // A long hold lets go of more.
     this.burst(t.x, t.y, t.inst, t.strength * Math.min(0.6 + t.age * 0.35, 1.3) * instrument(t.inst).look.lift);
+  }
+
+  /** Where a hand in the air is. It fades when nothing more is heard of it. */
+  hand(key: string, x: number, y: number, shape: Float32Array, closed: boolean) {
+    const to = { x, y, shape };
+    const h = this.palms.get(key);
+    if (h) Object.assign(h, { to, closed, age: 0 });
+    else this.palms.set(key, { x, y, shape, to, closed, light: 0, age: 0 });
   }
 
   twinkle(x: number, y: number) {
@@ -329,6 +359,30 @@ export class Stage {
     t.py = t.y;
   }
 
+  /** An open hand stirs what it passes through. */
+  private hover(dt: number) {
+    const near = 1 - Math.exp(-dt * 32);
+    const form = 1 - Math.exp(-dt * 15);
+    for (const [key, h] of this.palms) {
+      h.age += dt;
+      h.light += ((h.age < 0.3 ? 1 : 0) - h.light) * (1 - Math.exp(-dt * 9));
+      if (h.age > 0.3 && h.light < 0.02) {
+        this.palms.delete(key);
+        continue;
+      }
+      const [dx, dy] = [(h.to.x - h.x) * near, (h.to.y - h.y) * near];
+      h.x += dx;
+      h.y += dy;
+      h.shape = h.shape.map((v, i) => v + (h.to.shape[i] - v) * form);
+      if (h.closed) continue;
+      const [vx, vy] = [(dx * this.scale[0]) / dt, (dy * this.scale[1]) / dt];
+      const fast = Math.min(Math.hypot(vx, vy), 2);
+      const push = Math.min(1, dt * 7) * h.light;
+      this.motion.push(h.x, h.y, 0.05, vx * push, vy * push, 0);
+      this.drop(h.x, h.y, 0.032, colourAt(this.palette, h.x), dt * h.light * (0.22 + fast * 0.9));
+    }
+  }
+
   /** While nobody plays, two slow lights wander so that the screen is never dead. They push nothing: a front would show. */
   private wander(dt: number, level: number) {
     for (const i of [0, 1]) {
@@ -341,10 +395,11 @@ export class Stage {
 
   // ---- Drawing
 
-  frame({ dt, level, bands, form, guide, cols }: Frame) {
+  frame({ dt, level, bands, form, guide, cols, spare }: Frame) {
     [this.form, this.guide, this.cols] = [form, guide, cols];
     const gl = this.gl;
     if (gl.isContextLost()) return;
+    if (spare ? this.usual < 0 : this.usual >= 0) this.save(!!spare);
     this.watch(dt);
     dt = Math.min(dt, 1 / 30);
     this.time += dt;
@@ -363,6 +418,7 @@ export class Stage {
         this.light[key] = last ? world.light[key] : this.light[key] + (world.light[key] - this.light[key]) * k;
     }
     for (const t of this.touches.values()) this.lay(t, dt);
+    this.hover(dt);
     if (!this.touches.size) this.wander(dt, level);
     const timed = this.clock();
     for (const w of this.waves) w.age += dt;
@@ -499,9 +555,12 @@ export class Stage {
     gl.uniform1f(m.u("u_swirl"), this.light.swirl);
     gl.uniform1f(m.u("u_drift"), this.light.drift);
     gl.uniform1f(m.u("u_low"), this.light.low);
-    const near = [...this.touches.values()].slice(-12);
+    const near = [
+      ...[...this.palms.values()].filter((h) => !h.closed).map((h) => [h.x, h.y, 1.1 * h.light]),
+      ...[...this.touches.values()].map((t) => [t.x, t.y, 2.6 * t.strength * instrument(t.inst).look.pull]),
+    ].slice(-12);
     gl.uniform1i(m.u("u_touches"), near.length);
-    if (near.length) gl.uniform3fv(m.u("u_touch[0]"), near.flatMap((t) => [t.x, t.y, 2.6 * t.strength * instrument(t.inst).look.pull]));
+    if (near.length) gl.uniform3fv(m.u("u_touch[0]"), near.flat());
     const waves = this.waves.filter((w) => w.age >= 0 && w.strength > 0.3).slice(-10);
     gl.uniform1i(m.u("u_waves"), waves.length);
     if (waves.length)
@@ -611,6 +670,7 @@ export class Stage {
       const k = (1 - w.age / w.life) ** 1.6 * 1.1 * w.strength;
       s.push(w.x, w.y, r * 1.14, r * 1.14, ...w.colour.map((c) => (c + 0.05) * k), 1, 0.002 + r * 0.0075, 0);
     }
+    for (const h of this.palms.values()) this.palm(h, s);
     for (const t of this.touches.values()) {
       const r = instrument(t.inst).look.wide * (3 + 0.25 * Math.sin(t.age * 6));
       const c = this.tint(t.x, t.inst);
@@ -625,11 +685,35 @@ export class Stage {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, s.length / 10);
   }
 
+  /** A hand in the air, as stars at its joints with threads between, and light on the note it would play. */
+  private palm(h: Palm, s: number[]) {
+    const [sx, sy] = this.scale;
+    const c = colourAt(this.palette, h.x);
+    const lit = (k: number, white: number) => c.map((v) => (v * (1 - white) + white) * k * h.light * (h.closed ? 0.6 : 1));
+    if (!h.closed) {
+      const col = Math.min(Math.max(Math.floor(h.x * this.cols), 0), this.cols - 1);
+      s.push((col + 0.5) / this.cols, 0.5, (0.5 / this.cols) * sx, sy / 2, ...lit(0.03, 0), 2, h.y * 2 - 1, 0);
+    }
+    const at = (k: number, i: number) => (i ? h.y : h.x) + h.shape[k * 2 + i] * PALM_SIZE;
+    for (const [a, b] of BONES) {
+      const [hx, hy] = [((at(b, 0) - at(a, 0)) * sx) / 2, ((at(b, 1) - at(a, 1)) * sy) / 2];
+      s.push(
+        (at(a, 0) + at(b, 0)) / 2, (at(a, 1) + at(b, 1)) / 2, Math.abs(hx) + 0.007, Math.abs(hy) + 0.007,
+        ...lit(0.2, 0.25), 4, hx, hy,
+      );
+    }
+    for (let k = 0; k < h.shape.length / 2; k++) {
+      const tip = k > 0 && k % 4 === 0;
+      const r = tip ? 0.026 : 0.015;
+      s.push(at(k, 0), at(k, 1), r, r, ...lit(tip ? 0.85 : 0.5, 0.5), 0, 0, 0);
+    }
+  }
+
   // ---- Setting up
 
   /** A screen that cannot keep up gets simpler light, never late sound. */
   private watch(dt: number) {
-    if (this.settled || dt > 0.25) return;
+    if (this.settled || this.usual >= 0 || dt > 0.25) return;
     // The first frames after a change are always slow.
     if (++this.frames <= 30) return;
     this.spent += dt;
@@ -653,7 +737,7 @@ export class Stage {
    */
   private clock(): boolean {
     const gl = this.gl;
-    if (!this.timer || this.settled || this.tier > 1 || this.rises > 2 || this.formed > 0.5) return false;
+    if (!this.timer || this.settled || this.usual >= 0 || this.tier > 1 || this.rises > 2 || this.formed > 0.5) return false;
     if (this.query) {
       if (!gl.getQueryParameter(this.query, gl.QUERY_RESULT_AVAILABLE)) return false;
       if (!gl.getParameter(GPU_DISJOINT)) this.times.push(gl.getQueryParameter(this.query, gl.QUERY_RESULT) / 1e6);
@@ -680,6 +764,13 @@ export class Stage {
   excuse() {
     this.frames = Math.min(this.frames, 0);
     this.spent = 0;
+  }
+
+  private save(on: boolean) {
+    const tier = on ? 0 : this.usual;
+    this.usual = on ? this.tier : -1;
+    this.excuse();
+    if (tier !== this.tier) this.change(tier);
   }
 
   private change(tier: number) {

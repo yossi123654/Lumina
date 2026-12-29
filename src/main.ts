@@ -1,4 +1,6 @@
 import "./style.css";
+import { Air, type Trouble } from "./air/air.ts";
+import type { Seen } from "./air/watcher.ts";
 import { Engine } from "./audio/engine.ts";
 import { type Inst, INSTRUMENTS, instrument } from "./instruments.ts";
 import { Lights } from "./light/lights.ts";
@@ -9,12 +11,21 @@ import { Controls } from "./ui.ts";
 const REST_MS = 90_000;
 /** The columns show themselves for a moment, then leave the picture alone. */
 const GUIDE_MS = 2600;
+/** Hands in the air aim less finely than fingers: they get as many notes as a page this wide. */
+const AIR_WIDTH = 1150;
+const TROUBLES: Record<Trouble, string> = {
+  refused: "The camera is blocked. Allow it next to the page's address, then try again.",
+  none: "No camera was found. If yours folds away, open it, then try again.",
+  taken: "Another app is using the camera. Close it there, then try again.",
+  broken: "The camera could not be started. Load the page again to try once more.",
+};
 const KEYS = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon"];
 /** Choose an instrument, in the menu's order. */
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
 
 const canvas = document.getElementById("stage") as HTMLCanvasElement;
 const dock = document.getElementById("dock")!;
+const invite = document.getElementById("invite")!;
 
 function run(stage: Lights) {
   const engine = new Engine();
@@ -24,7 +35,14 @@ function run(stage: Lights) {
       stage.setWorld(w.id);
     },
     inst: (i) => void show(i),
+    air: Air.possible ? () => void playInAir() : undefined,
   });
+  const air = Air.possible
+    ? new Air(follow, (why) => {
+        cameraOff();
+        controls.hint(TROUBLES[why], 8000);
+      })
+    : undefined;
   const held = new Map<string, ReturnType<Engine["touch"]> | null>();
   let touched = performance.now();
   let resting = false;
@@ -32,8 +50,9 @@ function run(stage: Lights) {
   /** Where the first touch was: the greeting comes from there. */
   let first: [number, number] = [0.5, 0.6];
 
+  const width = () => (air?.on ? Math.min(innerWidth, AIR_WIDTH) : innerWidth);
   function measure() {
-    stage.cols = columnsFor(controls.inst, innerWidth);
+    stage.cols = columnsFor(controls.inst, width());
   }
   addEventListener("resize", measure);
   measure();
@@ -56,7 +75,7 @@ function run(stage: Lights) {
       setTimeout(() => {
         const key = `show${i}`;
         const [x, y] = [(col + 0.5) / cols, 0.6];
-        const note = engine.touch(key, inst, innerWidth, x, y, false);
+        const note = engine.touch(key, inst, width(), x, y, false);
         stage.down(key, x, y, inst, cols, 0.8);
         setTimeout(() => {
           note.end();
@@ -71,11 +90,10 @@ function run(stage: Lights) {
   function down(key: string, x: number, y: number) {
     touched = performance.now();
     if (resting) wakeUp();
-    controls.open(false);
     engine.wake();
-    const cols = columnsFor(controls.inst, innerWidth);
+    const cols = columnsFor(controls.inst, width());
     // Sound first: it is the one that must not wait.
-    held.set(key, engine.running ? engine.touch(key, controls.inst, innerWidth, x, y) : null);
+    held.set(key, engine.running ? engine.touch(key, controls.inst, width(), x, y) : null);
     stage.down(key, x, y, controls.inst, cols);
     document.body.classList.toggle("playing", engine.running);
   }
@@ -103,6 +121,7 @@ function run(stage: Lights) {
   canvas.addEventListener("pointerdown", (e) => {
     if (e.button) return;
     e.preventDefault();
+    controls.open(false);
     down(`p${e.pointerId}`, ...place(e));
     try {
       canvas.setPointerCapture(e.pointerId);
@@ -136,8 +155,10 @@ function run(stage: Lights) {
     }
     if (e.code === "Escape") controls.open(false);
     else if (digit >= 0) controls.choose(INSTRUMENTS[digit].id);
-    else if (i >= 0) down(e.code, 0.14 + (0.72 * i) / (KEYS.length - 1), 0.62);
-    else if (e.code === "Space" && !onButton) {
+    else if (i >= 0) {
+      controls.open(false);
+      down(e.code, 0.14 + (0.72 * i) / (KEYS.length - 1), 0.62);
+    } else if (e.code === "Space" && !onButton) {
       e.preventDefault();
       controls.record();
     }
@@ -145,12 +166,86 @@ function run(stage: Lights) {
   addEventListener("keyup", (e) => up(e.code));
   addEventListener("blur", letGo);
 
+  // ---- Hands in the air
+
+  const hands = new Map<string, { closed: boolean; over?: HTMLButtonElement }>();
+  /** The camera is on, and the hands can be seen. */
+  let watching = false;
+  /** Whether a hand was seen since. */
+  let met = false;
+  let patience: ReturnType<typeof setTimeout> | undefined;
+
+  async function playInAir() {
+    if (!air) return;
+    if (air.on) {
+      air.stop();
+      cameraOff();
+      controls.hint("The camera is off.", 2000);
+      return;
+    }
+    controls.camera(true);
+    controls.hint("Getting ready. Allow the camera if you are asked.", 90_000);
+    try {
+      const starting = air.start();
+      measure();
+      if (!(await starting)) return;
+      [watching, met] = [true, false];
+      guided = performance.now() + GUIDE_MS;
+      controls.hint("Show the camera an open hand.", 12_000);
+      patience = setTimeout(() => {
+        if (!met) controls.hint("No hand in sight yet. Is the camera open, and is there enough light?", 9000);
+      }, 13_000);
+    } catch (why) {
+      cameraOff();
+      controls.hint(TROUBLES[why as Trouble], 8000);
+    }
+  }
+  function cameraOff() {
+    watching = false;
+    clearTimeout(patience);
+    controls.camera(false);
+    measure();
+    if (resting) asks();
+  }
+
+  /** A hand that closes touches the screen where it is, or presses the button there. */
+  function follow(seen: readonly Seen[]) {
+    for (const key of hands.keys()) {
+      if (seen.some((s) => s.key === key)) continue;
+      up(key);
+      hands.delete(key);
+    }
+    const pressed: HTMLButtonElement[] = [];
+    for (const { key, x, y, on, joints } of seen) {
+      const h = hands.get(key) ?? { closed: on };
+      hands.set(key, h);
+      touched = performance.now();
+      if (resting) wakeUp();
+      if (!met) controls.hint("Close your hand to play, open it to stop.", 7000);
+      met = true;
+      stage.hand(key, x, y, joints, on);
+      if (!on) {
+        if (h.closed) up(key);
+        h.over = controls.near(x, y);
+      } else if (h.closed) move(key, x, y);
+      else if (h.over) pressed.push(h.over);
+      else {
+        controls.leave();
+        down(key, x, y);
+      }
+      h.closed = on;
+    }
+    controls.point(new Set([...hands.values()].flatMap((h) => h.over ?? [])));
+    // Last: one of them may switch the camera off.
+    for (const b of pressed) controls.press(b);
+  }
+
   // ---- Beginning, resting, waking
 
   engine.onOpen = () => {
     const [x, y] = first;
     wakeUp();
-    const hello = engine.touch("hello", "chords", innerWidth, x, Math.max(y, 0.55), false);
+    const hello = engine.touch("hello", "chords", width(), x, Math.max(y, 0.55), false);
     setTimeout(() => hello.end(), 500);
     controls.hint("Right is higher, up is brighter. The light below holds 12 instruments.", 7000);
     guided = performance.now() + GUIDE_MS;
@@ -163,8 +258,12 @@ function run(stage: Lights) {
     dock.inert = false;
     document.body.classList.add("started");
   }
+  function asks() {
+    invite.textContent = air?.on ? "Raise a hand, or touch anywhere to play" : "Touch anywhere to play";
+  }
   function rest() {
     resting = true;
+    asks();
     controls.open(false);
     stage.form = 1;
     dock.inert = true;
@@ -205,8 +304,12 @@ function run(stage: Lights) {
       else stage.twinkle(l.x, l.y);
     }
     engine.listen(dt);
-    const guide = resting || now > guided ? 0 : instrument(controls.inst).role === "drums" ? 2.4 : 1.2;
+    // The columns help an open hand to aim.
+    const aim = now < guided ? 1 : [...hands.values()].some((h) => !h.closed) ? 0.6 : 0;
+    const guide = resting ? 0 : aim * (instrument(controls.inst).role === "drums" ? 2.4 : 1.2);
     stage.guide += (guide - stage.guide) * (1 - Math.exp(-dt * 3));
+    // While nobody is there the light may be smooth: finding a hand is less work than following two.
+    stage.spare = !air?.on ? 0 : watching && !hands.size ? Math.min(air.needs, 1) : air.needs;
     stage.frame(dt, engine.level, engine.bands, engine.opening);
     if (engine.running) controls.frame();
     const { looper } = engine;
@@ -220,8 +323,7 @@ function run(stage: Lights) {
 function broken(why: unknown) {
   console.error(why);
   document.body.classList.add("broken");
-  document.getElementById("invite")!.textContent =
-    "This browser can't draw Lumina's lights. Try an up-to-date Chrome, Edge or Safari.";
+  invite.textContent = "This browser can't draw Lumina's lights. Try an up-to-date Chrome, Edge or Safari.";
 }
 Lights.on(canvas, broken).then(run).catch(broken);
 

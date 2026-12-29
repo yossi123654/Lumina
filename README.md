@@ -19,6 +19,10 @@ big touch screen; phones and tablets play too.
   loop. Undo takes back the last layer, or a clear.
 - **The note button** turns the quiet background music off. By itself it already leaves out
   any chords, bass or drums that you have looped.
+- **The hand button** lets you play in the air, with a camera. Raise a hand, close it to play,
+  move it to slide, open it to stop. Two hands play at a time, or one on a small device. A
+  hand that closes on the small light opens the menu, and on a button presses it. Only full
+  screen needs a real touch: browsers insist.
 - **Keyboard**: A to L (and ;) play, 1 to 0, - and = choose the instrument, Space records.
 
 Left alone for a minute and a half with no loop playing, it returns to its title.
@@ -30,13 +34,13 @@ Needs [Node](https://nodejs.org) 22.18 or newer.
     npm install
     npm run dev       # while changing it: http://localhost:5190
     npm run show      # the finished app, for this PC and others on the same Wi-Fi (port 5191)
-    npm test          # the notes, chords, tempo and loops, and the tuning of every instrument
+    npm test          # notes, chords, tempo, loops, the tuning of every instrument, and following hands
 
 `npm run show` prints the address to open on a phone, tablet or big screen. Windows may ask
 once to let Node through the firewall: allow private networks only.
 
-Browsers allow installing the app, using it offline and keeping the screen awake only on
-`localhost` or an `https` address. Over plain Wi-Fi everything else works.
+Browsers allow the camera, installing the app, using it offline and keeping the screen awake
+only on `localhost` or an `https` address. Over plain Wi-Fi everything else works.
 
 ## On a big screen
 
@@ -47,9 +51,23 @@ Browsers allow installing the app, using it offline and keeping the screen awake
 - The light starts at a middle quality, goes up when the graphics chip has room to spare and
   down when it cannot keep up. To fix it, add `?light=low`, `mid` or `high` to the address.
 
+## In the air
+
+- Stand or sit about 1 to 3.5 metres from the camera, with light on you and not behind you.
+  Where you raise your first hand becomes the middle of the screen, or a bit beside it.
+- The first start takes some seconds, while 22 MB load. After that they are kept.
+- Following hands takes much of what a small computer has, so the light is simpler while the
+  camera is on, and gets better again where there is room to spare. A note comes one to
+  three tenths of a second after the hand closes: the busier the computer, the later.
+- A green dot shows while the camera is on. While the page is hidden the camera is off.
+- The camera's pictures stay on the device: a thread of the page looks at each and throws it
+  away. The hand tracker would report how it is used to Google once a minute. Lumina blocks
+  that: see `src/air/look.worker.ts`.
+
 ## How it is made
 
-Plain TypeScript, WebGL 2 and Web Audio. No libraries at run time but the font.
+Plain TypeScript, WebGL 2 and Web Audio. Beside the font there is one library, for finding
+hands. It loads only when the camera is first used.
 
 | Where | What |
 | --- | --- |
@@ -58,12 +76,18 @@ Plain TypeScript, WebGL 2 and Web Audio. No libraries at run time but the font.
 | `src/music/` | Which note is where, the beat, and the loops. Has the tests |
 | `src/audio/` | The engine that plays on time, the synths and drums, and `samples.ts`, which computes the piano, strings, flute, choir and handpan from how the real ones vibrate |
 | `src/light/` | A fluid simulation, tens of thousands of dust particles, waves, strings and glow |
-| `src/main.ts`, `src/ui.ts` | Fingers, keys, buttons |
+| `src/air/` | Playing in the air: the camera, a tracker for each hand, and following them in between. Has tests with made-up hands. `hand_landmarker.task` is the tracker's model |
+| `src/main.ts`, `src/ui.ts` | Fingers, keys, buttons, and hands in the air |
 
 Sound is planned about 0.13 s ahead on the audio clock, so a busy picture cannot make the
 music stumble; a live touch skips that and plays at once. The light is drawn on a thread of
 its own, so that it never keeps a finger waiting, and the acoustic instruments are computed
 on another during the first seconds. Until one is ready, the world's synth plays for it.
 
+The hand tracker needs longer than a camera's picture lasts. So it looks only when fingers
+move, or a few times a second, and in between each hand is followed by how its pixels move.
+
 The font is [Jost](https://github.com/indestructible-type/Jost), under the SIL Open Font License.
+Hands are found by [MediaPipe](https://github.com/google-ai-edge/mediapipe) and its hand
+model, by Google, under the Apache License 2.0.
 `npm run icons` draws the app's icons again.

@@ -25,6 +25,7 @@ function draw() {
   }
   soon(draw);
   if (news.ease && ++count % 4) return;
+  if (news.spare > 1 && now - before < 28) return;
   const dt = Math.min(Math.max((now - before) / 1000, 0.001), 1);
   before = now;
   try {
