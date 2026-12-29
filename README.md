@@ -4,6 +4,8 @@ A screen you play like an instrument. Every touch is a note and a burst of light
 always fit together, and what you play can repeat as a loop while you add to it. Made for a
 big touch screen; phones and tablets play too.
 
+**Play it now: [lumina-delta-lac-67.vercel.app](https://lumina-delta-lac-67.vercel.app)**
+
 ## Play
 
 - **The small light** at the bottom is all that stays on the picture. Touch it for instruments,
@@ -39,7 +41,7 @@ is kept too: after a reload, Undo brings it back, until you record a new one.
 
 Left alone for a minute and a half with no loop playing, it returns to its title.
 
-## Run it
+## Run it yourself
 
 Needs [Node](https://nodejs.org) 22.18 or newer.
 
@@ -52,8 +54,18 @@ Needs [Node](https://nodejs.org) 22.18 or newer.
 once to let Node through the firewall: allow private networks only.
 
 Browsers allow the camera, installing the app, using it offline, keeping the screen awake and,
-on an iPhone or iPad, the question where a sound file should go only on `localhost` or an `https` address. Over plain Wi-Fi everything else works. After one
-visit with the internet it opens without; only the files for the camera have to be used once.
+on an iPhone or iPad, the question where a sound file should go only on `localhost` or an `https`
+address, such as the one at the top. Over plain Wi-Fi everything else works. After one visit with the
+internet it opens without; only the files for the camera have to be used once.
+
+## Online
+
+The address at the top is served by [Vercel](https://vercel.com), from this repository. A push to `main`
+is built and goes live by itself. A push to another branch gets an address of its own to try it
+on, which asks for a Vercel login. Vercel finds the settings by itself: `npm run build` makes the
+app, and `dist` holds it. There is no server behind it, and nothing secret to set up.
+
+What is remembered, and an installed app, belong to one address: at another they start afresh.
 
 ## On a big screen
 
