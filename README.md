@@ -1,5 +1,10 @@
 <p align="center">
-  <a href="https://lumina-delta-lac-67.vercel.app"><img src="docs/images/lumina.webp" alt="Lumina" width="100%"></a>
+  <a href="https://lumina-wawe.vercel.app">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/lumina.webp">
+      <img src="docs/images/lumina-moving.webp" alt="Lumina. The title bursts into light under a few fingers, and comes back." width="100%">
+    </picture>
+  </a>
 </p>
 
 <h3 align="center">A screen you play like an instrument.</h3>
@@ -11,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://lumina-delta-lac-67.vercel.app"><b>Play Lumina&nbsp;&nbsp;→</b></a>
+  <a href="https://lumina-wawe.vercel.app"><img src="docs/images/play.webp" alt="Play Lumina" width="236"></a>
 </p>
 
 <p align="center">
@@ -19,30 +24,23 @@
 </p>
 
 <br>
+<br>
 
-<h2 align="center">Four worlds</h2>
+<h3 align="center"><img src="docs/images/title-worlds.webp" alt="Four worlds" width="203"></h3>
 
 <p align="center">Each has its own light, key, tempo and instruments.</p>
 
 <p align="center">
-  <img src="docs/images/space.webp" alt="Space: violet and amber light among stardust, with glowing harp strings" width="49%">
-  <img src="docs/images/ocean.webp" alt="Ocean: five turquoise and green swirls under fine rings on the water" width="49%">
-  <img src="docs/images/neon.webp" alt="Neon: blue, violet and pink light crossing in front of glowing bars" width="49%">
-  <img src="docs/images/fire.webp" alt="Fire: red and golden flames rising along guitar strings over embers" width="49%">
+  <img src="docs/images/space.webp" alt="Space, in A minor at 84 beats a minute: violet and amber light among stardust, with glowing harp strings" width="49%">
+  <img src="docs/images/ocean.webp" alt="Ocean, in D major at 76 beats a minute: five turquoise and green swirls under fine rings on the water" width="49%">
+  <img src="docs/images/neon.webp" alt="Neon, in E minor at 112 beats a minute: blue, violet and pink light crossing in front of glowing bars" width="49%">
+  <img src="docs/images/fire.webp" alt="Fire, in D Freygish at 96 beats a minute: red and golden flames rising along guitar strings" width="49%">
 </p>
 
-<div align="center">
-
-| Space | Ocean | Neon | Fire |
-| :---: | :---: | :---: | :---: |
-| A minor | D major | E minor | D Freygish |
-| 84 bpm | 76 bpm | 112 bpm | 96 bpm |
-
-</div>
-
+<br>
 <br>
 
-<h2 align="center">Twelve instruments, one small light</h2>
+<h3 align="center"><img src="docs/images/title-instruments.webp" alt="Twelve instruments, one small light" width="584"></h3>
 
 <p align="center">
   A small light at the bottom is all that stays on the picture.<br>
@@ -59,18 +57,25 @@
 </p>
 
 <br>
+<br>
 
-<h2 align="center">Without touching</h2>
+<h3 align="center"><img src="docs/images/title-air.webp" alt="Without touching" width="294"></h3>
 
 <p align="center">
   With a camera, you play in the air.<br>
-  Raise a hand, close it to play, move it to slide, open it to stop.<br>
-  The camera's pictures stay on your device.
+  Raise a hand, close it to play, move it to slide, open it to stop.
 </p>
 
+<p align="center">
+  <img src="docs/images/air.webp" alt="Two hands drawn in light: one is open in a ring of dust, the other is closed and strikes a string" width="100%">
+</p>
+
+<p align="center">The camera's pictures stay on your device.</p>
+
+<br>
 <br>
 
-<h2 align="center">The details</h2>
+<h3 align="center"><img src="docs/images/title-details.webp" alt="The details" width="185"></h3>
 
 <details>
 <summary><b>How to play</b></summary>
@@ -80,6 +85,8 @@
 - **Touch** plays a note. Right is higher, up is brighter, and on most instruments also louder.
   **Slide** to move through the notes.
 - **The small light** opens the menu. It closes by itself, or when you play on.
+- **Four worlds**: Space in A minor at 84 beats a minute, Ocean in D major at 76, Neon in E minor
+  at 112 and Fire in D Freygish at 96.
 - **Twelve instruments**: synth, piano, harp, guitar, violin, flute, choir, handpan, chords,
   bass, drums and hand drums. Each has its own light too, and the waves of a touch bend the
   picture like water. Sliding strikes every string of a harp or key of a piano, and bends a
@@ -163,7 +170,7 @@ once to let Node through the firewall: allow private networks only.
 
 Browsers allow the camera, installing the app, using it offline, keeping the screen awake and,
 on an iPhone or iPad, the question where a sound file should go only on `localhost` or an `https`
-address, such as [the one online](https://lumina-delta-lac-67.vercel.app). Over plain Wi-Fi
+address, such as [the one online](https://lumina-wawe.vercel.app). Over plain Wi-Fi
 everything else works. After one visit with the internet it opens without; only the files for the
 camera have to be used once.
 
@@ -174,7 +181,7 @@ camera have to be used once.
 
 <br>
 
-[lumina-delta-lac-67.vercel.app](https://lumina-delta-lac-67.vercel.app) is served by
+[lumina-wawe.vercel.app](https://lumina-wawe.vercel.app) is served by
 [Vercel](https://vercel.com), from this repository. A push to `main` is built and goes live by
 itself. A push to another branch gets an address of its own to try it on, which asks for a Vercel
 login. Vercel finds the settings by itself: `npm run build` makes the app, and `dist` holds it.
@@ -203,7 +210,7 @@ hands. It loads only when the camera is first used.
 | `src/main.ts`, `src/ui.ts` | Fingers, keys, buttons, and hands in the air |
 | `src/keep.ts` | What outlives the page: the last choices, the last loop, and sound files |
 | `public/sw.js` | Opens the app without the internet |
-| `docs/images/` | The pictures on this page: the app itself, played with `?light=high` |
+| `docs/images/` | The pictures on this page: the app itself, played with `?light=high`. The hands in the air are made-up ones, as in the tests |
 
 Sound is planned about 0.13 s ahead on the audio clock, so a busy picture cannot make the
 music stumble; a live touch skips that and plays at once. The light is drawn on a thread of
