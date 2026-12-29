@@ -67,7 +67,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/air.webp" alt="Two hands drawn in light: one is open in a ring of dust, the other is closed and strikes a string" width="100%">
+  <img src="docs/images/air.webp" alt="Two hands drawn in light, each in a ring of dust: one is open, the other is closed and plays, with a trail of light behind it" width="100%">
 </p>
 
 <p align="center">The camera's pictures stay on your device.</p>
@@ -227,7 +227,18 @@ move, or a few times a second, and in between each hand is followed by how its p
 <br>
 
 <p align="center">
+  Lumina is free. If it brings some light to your evening, you can buy me a beer.
+</p>
+
+<p align="center">
+  <a href="https://buymeacoffee.com/yossipardo"><img src="docs/images/beer.webp" alt="Buy me a beer" width="236"></a>
+</p>
+
+<br>
+
+<p align="center">
   <sub>
+    Free to use, change and share, under the <a href="LICENSE">MIT License</a>. The font and the hand tracker keep their own.<br>
     Set in <a href="https://github.com/indestructible-type/Jost">Jost</a>, under the SIL Open Font License.<br>
     Hands are found by <a href="https://github.com/google-ai-edge/mediapipe">MediaPipe</a> and its hand model, by Google, under the Apache License 2.0.
   </sub>
