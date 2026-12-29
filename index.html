@@ -16,7 +16,7 @@
   </head>
   <body>
     <h1 class="unseen">Lumina</h1>
-    <canvas id="stage" aria-label="Touch to play. With a keyboard, use the keys A to L."></canvas>
+    <canvas id="stage" role="img" aria-label="Touch to play. With a keyboard, use the row of letters from A, and then the row from Q, as far as there are notes."></canvas>
     <p id="invite">Touch anywhere to play</p>
     <p id="hint" role="status"></p>
 
@@ -36,6 +36,9 @@
             </button>
             <button id="band" type="button" class="icon" aria-label="Background music" title="Background music" aria-pressed="true">
               <svg viewBox="0 0 24 24"><path d="M9 17.5V6l10-2v11.5" /><circle cx="6.5" cy="17.5" r="2.5" /><circle cx="16.5" cy="15.5" r="2.5" /><path class="off" d="M3.5 3.5l17 17" /></svg>
+            </button>
+            <button id="tape" type="button" class="icon" aria-label="Record to a file" title="Record to a file" aria-pressed="false">
+              <svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.2" /><path class="reels" d="M6.6 11a1.9 1.9 0 1 0 3.8 0 1.9 1.9 0 1 0-3.8 0M13.6 11a1.9 1.9 0 1 0 3.8 0 1.9 1.9 0 1 0-3.8 0M7 19l1.5-3h7l1.5 3" /><path class="solid stop" d="M9 9h6v6H9z" /></svg>
             </button>
             <button id="air" type="button" class="icon" aria-label="Play in the air" title="Play in the air, with the camera" aria-pressed="false">
               <svg viewBox="0 0 24 24"><path d="M8 13V6.4a1.4 1.4 0 0 1 2.8 0V11m0-.5V4.6a1.4 1.4 0 0 1 2.8 0V11m0-.5V5.9a1.4 1.4 0 0 1 2.8 0V12m0-2.6a1.4 1.4 0 0 1 2.8 0v5.2c0 3.8-2.5 6.4-6 6.4-2.8 0-4.6-1.1-6-3.4l-2.8-4.5c-.9-1.5 1.1-2.9 2.3-1.6L8 13" /></svg>

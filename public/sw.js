@@ -8,9 +8,12 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  const asset = url.pathname.startsWith("/assets/");
   const ask = async () => {
     const answer = await fetch(e.request);
     if (!answer.ok) return answer;
+    // Some servers send the page in place of a file they no longer have. Kept, it would stay wrong.
+    if (asset && answer.headers.get("content-type")?.startsWith("text/html")) return new Response("", { status: 404 });
     // Read whole first: a file of many megabytes that is kept while it still arrives can get stuck.
     const body = await answer.arrayBuffer();
     const headers = new Headers(answer.headers);
@@ -22,10 +25,12 @@ self.addEventListener("fetch", (e) => {
     e.waitUntil(keep().catch((why) => console.warn("Not kept for offline use:", e.request.url, why)));
     return copy();
   };
-  const kept = () => caches.match(e.request, { ignoreVary: true });
+  const kept = (more) => caches.match(e.request, { ignoreVary: true, ...more });
+  // The page is the same whatever settings its address carries, as in /?light=low.
+  const alike = () => (e.request.mode === "navigate" ? kept({ ignoreSearch: true }) : undefined);
   e.respondWith(
-    url.pathname.startsWith("/assets/")
+    asset
       ? kept().then((k) => k ?? ask())
-      : ask().catch(async () => (await kept()) ?? Response.error()),
+      : ask().catch(async () => (await kept()) ?? (await alike()) ?? Response.error()),
   );
 });

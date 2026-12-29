@@ -1,7 +1,9 @@
 import { type Inst, instrument } from "../instruments.ts";
 import { colourAt, type RGB, type World, WORLDS } from "../worlds.ts";
 import { free, type GL, type Program, program, type Swap, swap, type Target, target } from "./gl.ts";
+import { Pace } from "./pace.ts";
 import * as glsl from "./shaders.ts";
+import { BEND, CALM, DRIFT } from "./strengths.ts";
 import type { Letters } from "./title.ts";
 
 interface Tier {
@@ -75,6 +77,11 @@ interface Beam {
   colour: RGB;
 }
 
+/** Seconds a beam lasts. */
+const BEAM_LIFE = 0.7;
+/** What is left of a beam's strength after its age. */
+const waning = (b: Beam) => b.strength * (1 - b.age / BEAM_LIFE) ** 2;
+
 /** Of the extension that times the graphics chip, where the browser has it. */
 const TIME_ELAPSED = 0x88bf;
 const GPU_DISJOINT = 0x8fbb;
@@ -95,6 +102,8 @@ export interface Setting {
   size: Size;
   /** Asked for less movement. */
   calm: boolean;
+  /** The screen shows deeper colours than most. */
+  wide: boolean;
   /** "low", "mid" or "high" to stay at one quality. */
   light: string | null;
 }
@@ -127,7 +136,7 @@ export function canDraw(canvas: () => Canvas): boolean {
   }
 }
 
-type Verb = "down" | "move" | "up" | "hand" | "twinkle" | "beat" | "setWorld" | "excuse" | "resize" | "spell";
+type Verb = "down" | "move" | "up" | "hand" | "twinkle" | "beat" | "setWorld" | "soften" | "excuse" | "resize" | "spell";
 /** Something to do before the next frame. */
 export type Call = { [V in Verb]: [V, ...Parameters<Stage[V]>] }[Verb];
 export function carryOut(stage: Stage, calls: readonly Call[]) {
@@ -143,9 +152,13 @@ export class Stage {
 
   private canvas: Canvas;
   private gl!: GL;
+  /** The graphics chip forgot everything: to be built again before the next frame. */
+  private gone = false;
   private calm: boolean;
+  private wide: boolean;
   private tier: number;
-  private settled: boolean;
+  /** Stays at one quality, as the address asked. */
+  private pinned: boolean;
   private p!: Record<
     | "splat" | "advect" | "curl" | "force" | "divergence" | "pressure" | "gradient" | "copy"
     | "dustMove" | "dust" | "backdrop" | "scene" | "sprite" | "hand" | "bright" | "down" | "up" | "develop",
@@ -170,10 +183,13 @@ export class Stage {
   private seedBuffer!: WebGLBuffer;
   private letterBuffer!: WebGLBuffer;
   private dustNow = 0;
+  /** How many grains the buffers hold. */
+  private grains = 0;
 
   private timer = false;
   private query: WebGLQuery | null = null;
   private times: number[] = [];
+  private drawn = 0;
   /** How often better light was tried. */
   private rises = 0;
 
@@ -193,24 +209,21 @@ export class Stage {
   private turn = 1;
   private palette: RGB[] = [...WORLDS[0].palette];
   private light = { ...WORLDS[0].light };
-  /** Frames measured. Below zero while the page is still starting up, which says nothing of the screen. */
-  private frames = -150;
-  private spent = 0;
-  /** Seconds a frame took before the last step down; 0 when none is on trial. */
-  private before = 0;
+  private pace = new Pace();
   /** The quality to go back to once nothing has to be spared. */
   private usual = -1;
 
-  constructor(canvas: Canvas, { size, calm, light }: Setting) {
+  constructor(canvas: Canvas, { size, calm, wide, light }: Setting) {
     this.canvas = canvas;
     this.size = size;
     this.calm = calm;
+    this.wide = wide;
     const named = light ? ["low", "mid", "high"].indexOf(light) : -1;
-    this.settled = named >= 0;
+    this.pinned = named >= 0;
     this.tier = named >= 0 ? named : 1;
     this.build();
     canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
-    canvas.addEventListener("webglcontextrestored", () => this.build());
+    canvas.addEventListener("webglcontextrestored", () => void (this.gone = true));
   }
 
   // ---- What the music and the fingers do to the light
@@ -282,6 +295,11 @@ export class Stage {
     this.turn = 0;
   }
 
+  /** Less movement, or all of it again. */
+  soften(calm: boolean) {
+    this.calm = calm;
+  }
+
   private drop(x: number, y: number, wide: number, c: RGB, k: number) {
     this.colour.push(x, y, wide, c[0] * k, c[1] * k, c[2] * k);
   }
@@ -296,7 +314,11 @@ export class Stage {
   private beam(x: number, y: number, cols: number, inst: Inst, strength: number) {
     const col = Math.min(Math.max(Math.floor(x * cols), 0), cols - 1);
     const at = (col + 0.5) / cols;
-    this.beams.push({ x: at, y, wide: 0.5 / cols, age: 0, strength, colour: this.tint(at, inst) });
+    const b: Beam = { x: at, y, wide: 0.5 / cols, age: 0, strength: strength * (this.calm ? CALM : 1), colour: this.tint(at, inst) };
+    // A roll keeps its column lit. Added up, its beams would flash.
+    const old = this.beams.find((o) => o.x === b.x && o.wide === b.wide);
+    if (old) Object.assign(old, b, { strength: Math.max(b.strength, waning(old)) });
+    else this.beams.push(b);
     if (this.beams.length > 24) this.beams.shift();
     const { string } = instrument(inst).look;
     if (!string) return;
@@ -305,11 +327,12 @@ export class Stage {
   }
   private burst(x: number, y: number, inst: Inst, strength: number, rings = 1) {
     const { look } = instrument(inst);
+    if (this.calm) [strength, rings] = [strength * CALM, Math.min(rings, 1)];
     const c = this.tint(x, inst);
     this.drop(x, y, look.wide * 1.5, c, 0.6 * strength);
     for (let i = 0; i < rings; i++)
       this.wave(x, y, look.wave * (0.6 + 0.4 * strength) * (1 - i * 0.16), strength * 0.72 ** i, c, i * 0.13);
-    const n = look.jets;
+    const n = this.calm ? Math.ceil(look.jets / 2) : look.jets;
     const start = Math.random() * 6.3;
     for (let i = 0; i < n; i++) {
       const a = start + (i / n) * 6.283 + (Math.random() - 0.5) * 0.4;
@@ -403,9 +426,15 @@ export class Stage {
     [this.form, this.guide, this.cols] = [form, guide, cols];
     const gl = this.gl;
     if (gl.isContextLost()) return;
+    if (this.gone) {
+      this.build();
+      this.excuse();
+    }
     if (spare ? this.usual < 0 : this.usual >= 0) this.save(!!spare);
     this.watch(dt);
-    dt = Math.min(dt, 1 / 30);
+    // Slow pictures must not mean slow light. Only the fluid cannot take long steps.
+    const step = Math.min(dt, 1 / 30);
+    dt = Math.min(dt, 0.12);
     this.time += dt;
     this.pulse *= Math.exp(-dt * 5);
     this.formed += (this.form - this.formed) * (1 - Math.exp(-dt * (this.form ? 1.5 : 12)));
@@ -428,13 +457,13 @@ export class Stage {
     for (const w of this.waves) w.age += dt;
     this.waves = this.waves.filter((w) => w.age < w.life);
     for (const b of this.beams) b.age += dt;
-    this.beams = this.beams.filter((b) => b.age < 0.7);
+    this.beams = this.beams.filter((b) => b.age < BEAM_LIFE);
     for (const s of this.swings) s.age += dt;
     this.swings = this.swings.filter((s) => s.age < 1.8);
 
     gl.disable(gl.BLEND);
-    this.flow(dt);
-    this.moveDust(dt);
+    this.flow(step, dt);
+    this.moveDust(Math.min(dt, 1 / 15));
     this.paint(level, bands);
     if (timed) gl.endQuery(TIME_ELAPSED);
   }
@@ -472,7 +501,8 @@ export class Stage {
     drops.length = 0;
   }
 
-  private flow(dt: number) {
+  /** Moves the fluid by a step it can take, and fades it by the time that really went by. */
+  private flow(dt: number, real: number) {
     const { gl, p, velocity: v, dye, press } = this;
     const texel: [number, number] = [1 / v.read.w, 1 / v.read.h];
     this.splat(v.read, this.motion);
@@ -527,13 +557,13 @@ export class Stage {
     p.advect.use();
     gl.uniform2fv(p.advect.u("u_scale"), this.scale);
     gl.uniform1f(p.advect.u("u_dt"), dt);
-    gl.uniform1f(p.advect.u("u_keep"), Math.exp(-dt * 0.55));
+    gl.uniform1f(p.advect.u("u_keep"), Math.exp(-real * 0.55));
     gl.uniform1f(p.advect.u("u_most"), 4);
     this.tex(p.advect, "u_velocity", v.read, 0);
     this.tex(p.advect, "u_source", v.read, 1);
     this.fill(v.write);
     v.swap();
-    gl.uniform1f(p.advect.u("u_keep"), Math.exp(-dt * this.light.fade));
+    gl.uniform1f(p.advect.u("u_keep"), Math.exp(-real * this.light.fade));
     gl.uniform1f(p.advect.u("u_most"), 1.35);
     this.tex(p.advect, "u_velocity", v.read, 0);
     this.tex(p.advect, "u_source", dye.read, 1);
@@ -545,6 +575,17 @@ export class Stage {
   private reach(w: Wave) {
     const f = w.age / w.life;
     return w.size * (1 - (1 - f) ** 2.6);
+  }
+
+  /** The strongest waves, for the picture to bend at. None under the title, which is to be read. */
+  private bends(): number[] {
+    if (this.calm || this.form) return [];
+    return this.waves
+      .filter((w) => w.age >= 0)
+      .map((w) => [w.x, w.y, this.reach(w), BEND * w.strength * (1 - w.age / w.life) * (1 - this.formed)])
+      .sort((a, b) => b[3] - a[3])
+      .slice(0, 8)
+      .flat();
   }
 
   private moveDust(dt: number) {
@@ -559,6 +600,8 @@ export class Stage {
     gl.uniform1f(m.u("u_swirl"), this.light.swirl);
     gl.uniform1f(m.u("u_drift"), this.light.drift);
     gl.uniform1f(m.u("u_low"), this.light.low);
+    // Too slow to be noticed.
+    gl.uniform2f(m.u("u_shift"), DRIFT * Math.sin(this.time * 0.021), DRIFT * Math.cos(this.time * 0.017));
     const near = [
       ...[...this.palms.values()].filter((h) => !h.closed).map((h) => [h.x, h.y, 1.1 * h.light]),
       ...[...this.touches.values()].map((t) => [t.x, t.y, 2.6 * t.strength * instrument(t.inst).look.pull]),
@@ -654,6 +697,11 @@ export class Stage {
     this.tex(p.develop, "u_glow", this.glow[0], 1);
     gl.uniform1f(p.develop.u("u_bloom"), 0.3 + pulse * 0.05);
     gl.uniform1f(p.develop.u("u_time"), this.time % 10);
+    gl.uniform2fv(p.develop.u("u_scale"), this.scale);
+    const bends = this.bends();
+    gl.uniform1i(p.develop.u("u_waves"), bends.length / 4);
+    if (bends.length) gl.uniform4fv(p.develop.u("u_wave[0]"), bends);
+    gl.uniform1i(p.develop.u("u_split"), this.tier ? 1 : 0);
     this.fill(null);
   }
 
@@ -661,7 +709,7 @@ export class Stage {
     const { gl, p } = this;
     const s: number[] = [];
     for (const b of this.beams) {
-      const k = (1 - b.age / 0.7) ** 2 * 0.11 * b.strength;
+      const k = waning(b) * 0.11;
       s.push(b.x, 0.5, b.wide * this.scale[0], this.scale[1] / 2, ...b.colour.map((c) => c * k), 2, b.y * 2 - 1, 0);
     }
     for (const w of this.swings) {
@@ -725,22 +773,9 @@ export class Stage {
 
   /** A screen that cannot keep up gets simpler light, never late sound. */
   private watch(dt: number) {
-    if (this.settled || this.usual >= 0 || dt > 0.25) return;
-    // The first frames after a change are always slow.
-    if (++this.frames <= 30) return;
-    this.spent += dt;
-    if (this.frames < 150) return;
-    const mean = this.spent / 120;
-    this.frames = 0;
-    this.spent = 0;
-    if (this.before && mean > this.before * 0.85) {
-      // Simpler light did not help: the screen itself is slow, as some big ones are.
-      this.settled = true;
-      this.change(this.tier + 1);
-    } else if (mean > 1 / 50 && this.tier > 0) {
-      this.before = mean;
-      this.change(this.tier - 1);
-    } else this.before = 0;
+    if (this.pinned || this.usual >= 0) return;
+    const by = this.pace.step(dt, this.tier);
+    if (by) this.change(this.tier + by);
   }
 
   /**
@@ -749,7 +784,7 @@ export class Stage {
    */
   private clock(): boolean {
     const gl = this.gl;
-    if (!this.timer || this.settled || this.usual >= 0 || this.tier > 1 || this.rises > 2 || this.formed > 0.5) return false;
+    if (!this.timer || this.pinned || this.usual >= 0 || this.tier > 1 || this.rises > 2 || this.formed > 0.5) return false;
     if (this.query) {
       if (!gl.getQueryParameter(this.query, gl.QUERY_RESULT_AVAILABLE)) return false;
       if (!gl.getParameter(GPU_DISJOINT)) this.times.push(gl.getQueryParameter(this.query, gl.QUERY_RESULT) / 1e6);
@@ -760,13 +795,13 @@ export class Stage {
         this.times = [];
         if (middle < ROOMY_MS) {
           this.rises++;
-          this.before = 0;
+          this.pace.better();
           this.change(this.tier + 1);
           return false;
         }
       }
     }
-    if (this.frames % 8) return false;
+    if (++this.drawn % 8) return false;
     this.query = gl.createQuery();
     gl.beginQuery(TIME_ELAPSED, this.query);
     return true;
@@ -774,19 +809,23 @@ export class Stage {
 
   /** Frames are being left out on purpose: they say nothing of the screen. */
   excuse() {
-    this.frames = Math.min(this.frames, 0);
-    this.spent = 0;
+    this.pace.excuse();
   }
 
   private save(on: boolean) {
     const tier = on ? 0 : this.usual;
     this.usual = on ? this.tier : -1;
-    this.excuse();
-    if (tier !== this.tier) this.change(tier);
+    if (tier === this.tier) this.excuse();
+    else this.change(tier);
   }
 
   private change(tier: number) {
     this.tier = tier;
+    this.excuse();
+    // Nor does the time the old light took say anything of the new.
+    this.times = [];
+    this.gl.deleteQuery(this.query);
+    this.query = null;
     this.fit(true);
     this.scatter();
   }
@@ -800,6 +839,9 @@ export class Stage {
     if (!gl) throw new Error("no WebGL 2");
     this.gl = gl;
     if (gl.isContextLost()) return;
+    this.gone = false;
+    // The same numbers, read as deeper colours.
+    if (this.wide && "drawingBufferColorSpace" in gl) gl.drawingBufferColorSpace = "display-p3";
     if (!hasLight(gl)) throw new Error("no light buffers");
     this.timer = !!gl.getExtension("EXT_disjoint_timer_query_webgl2");
     this.query = null;
@@ -824,6 +866,7 @@ export class Stage {
       up: program(gl, s, glsl.up),
       develop: program(gl, s, glsl.develop),
     };
+    for (const p of Object.values(this.p)) p.check();
     this.empty = gl.createVertexArray();
     [this.splatVao, this.splatBuffer] = this.instances([3, 3]);
     [this.spriteVao, this.spriteBuffer] = this.instances([4, 3, 3]);
@@ -857,7 +900,7 @@ export class Stage {
 
   resize(...size: Size) {
     this.size = size;
-    if (!this.gl.isContextLost()) this.fit();
+    if (!this.gone && !this.gl.isContextLost()) this.fit();
   }
   private fit(force = false) {
     const gl = this.gl;
@@ -876,10 +919,9 @@ export class Stage {
       Math.max(Math.round(this.scale[1] * n), 2),
     ];
     if (this.scene) {
-      for (const s of [this.velocity, this.press]) free(gl, s.read, s.write);
-      free(gl, this.curl, this.div, this.back, this.scene, ...this.glow);
+      free(gl, this.press.read, this.press.write, this.curl, this.div, this.back, this.scene, ...this.glow);
     }
-    const old = this.scene ? this.dye : undefined;
+    const old = this.scene ? [this.velocity, this.dye] : [];
     const [fw, fh] = size(tier.flow);
     const [dw, dh] = size(tier.dye);
     this.velocity = swap(gl, fw, fh, gl.RG16F, gl.RG);
@@ -887,14 +929,14 @@ export class Stage {
     this.curl = target(gl, fw, fh, gl.R16F, gl.RED);
     this.div = target(gl, fw, fh, gl.R16F, gl.RED);
     this.dye = swap(gl, dw, dh, gl.RGBA16F, gl.RGBA);
-    if (old) {
-      // The light on the screen stays through a turn of the phone.
+    // The light on the screen stays, and flows on, through a turn of the phone.
+    old.forEach((from, i) => {
       this.p.copy.use();
-      this.tex(this.p.copy, "u_source", old.read, 0);
+      this.tex(this.p.copy, "u_source", from.read, 0);
       gl.uniform1f(this.p.copy.u("u_keep"), 1);
-      this.fill(this.dye.read);
-      free(gl, old.read, old.write);
-    }
+      this.fill([this.velocity, this.dye][i].read);
+      free(gl, from.read, from.write);
+    });
     this.back = target(gl, ...size(Math.min(picture / 3, 300)), gl.RGBA16F, gl.RGBA);
     this.scene = target(gl, cw, ch, gl.RGBA16F, gl.RGBA);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost())
@@ -904,17 +946,20 @@ export class Stage {
       this.glow.push(target(gl, Math.ceil(cw / 2 ** i), Math.ceil(ch / 2 ** i), gl.RGBA16F, gl.RGBA));
   }
 
-  /** Fresh dust, anywhere. */
+  /** As much dust as this quality takes: what is there stays, and the rest is fresh, anywhere. */
   private scatter() {
     const gl = this.gl;
     const n = TIERS[this.tier].dust;
+    const kept = this.dustBuffers.length ? Math.min(this.grains, n) : 0;
     const start = new Float32Array(n * DUST_FLOATS);
     const seeds = new Float32Array(n * 2);
-    for (let i = 0; i < n; i++) {
-      start.set([Math.random(), Math.random(), 0, 0, Math.random()], i * DUST_FLOATS);
+    for (let i = kept; i < n; i++) {
+      // Grains that join others begin at the start of their life, unseen, and fade in.
+      start.set([Math.random(), Math.random(), 0, 0, kept ? 1 : Math.random()], i * DUST_FLOATS);
       seeds.set([Math.random(), Math.random()], i * 2);
     }
-    for (const b of [...this.dustBuffers, this.seedBuffer, this.letterBuffer]) if (b) gl.deleteBuffer(b);
+    const old = [...this.dustBuffers, this.seedBuffer, this.letterBuffer];
+    const [dust, seed] = [this.dustBuffers[this.dustNow], this.seedBuffer];
     for (const v of this.dustVaos) gl.deleteVertexArray(v);
     const store = (data: Float32Array | number, use: number) => {
       const b = gl.createBuffer();
@@ -927,6 +972,16 @@ export class Stage {
     this.seedBuffer = store(seeds, gl.STATIC_DRAW);
     this.letterBuffer = store(n * 8, gl.STATIC_DRAW);
     this.dustNow = 0;
+    this.grains = n;
+    if (kept)
+      for (const [from, to, floats] of [[dust, this.dustBuffers[0], DUST_FLOATS], [seed, this.seedBuffer, 2]] as const) {
+        gl.bindBuffer(gl.COPY_READ_BUFFER, from);
+        gl.bindBuffer(gl.COPY_WRITE_BUFFER, to);
+        gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, kept * floats * 4);
+      }
+    gl.bindBuffer(gl.COPY_READ_BUFFER, null);
+    gl.bindBuffer(gl.COPY_WRITE_BUFFER, null);
+    for (const b of old) if (b) gl.deleteBuffer(b);
     this.dustVaos = this.dustBuffers.map((b) => {
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
@@ -953,7 +1008,7 @@ export class Stage {
     this.settle();
   }
   private settle() {
-    if (!this.letterBuffer || !this.title) return;
+    if (this.gone || !this.letterBuffer || !this.title) return;
     const n = TIERS[this.tier].dust;
     const { w, h, ink } = this.title;
     const letters = new Float32Array(n * 2).fill(-1);

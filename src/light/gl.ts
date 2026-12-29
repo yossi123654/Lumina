@@ -18,22 +18,25 @@ export interface Program {
   use(): void;
   /** Where a uniform lives; null, which GL ignores, when the shader does not use it. */
   u(name: string): WebGLUniformLocation | null;
+  /** Throws if it could not be built. Waits until it is. */
+  check(): void;
 }
 
+/**
+ * Only starts to build it. Asking how it went makes the browser wait, so all are
+ * started before the first is checked, and it can build them side by side.
+ */
 export function program(gl: GL, vertex: string, fragment: string, feedback?: string[]): Program {
   const p = gl.createProgram();
-  for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
+  const shaders = ([[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const).map(([type, source]) => {
     const s = gl.createShader(type)!;
     gl.shaderSource(s, `#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n${source}`);
     gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost())
-      throw new Error(`Shader: ${gl.getShaderInfoLog(s)}\n${source}`);
     gl.attachShader(p, s);
-  }
+    return { s, source };
+  });
   if (feedback) gl.transformFeedbackVaryings(p, feedback, gl.INTERLEAVED_ATTRIBS);
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost())
-    throw new Error(`Shader link: ${gl.getProgramInfoLog(p)}`);
   const where = new Map<string, WebGLUniformLocation | null>();
   return {
     use: () => gl.useProgram(p),
@@ -41,6 +44,13 @@ export function program(gl: GL, vertex: string, fragment: string, feedback?: str
       let l = where.get(name);
       if (l === undefined) where.set(name, (l = gl.getUniformLocation(p, name)));
       return l;
+    },
+    check() {
+      if (gl.getProgramParameter(p, gl.LINK_STATUS) || gl.isContextLost()) return;
+      for (const { s, source } of shaders)
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+          throw new Error(`Shader: ${gl.getShaderInfoLog(s)}\n${source}`);
+      throw new Error(`Shader link: ${gl.getProgramInfoLog(p)}`);
     },
   };
 }

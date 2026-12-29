@@ -60,6 +60,21 @@ interface Hand {
   shown: [number, number];
 }
 
+/** What is kept of a hand that got lost. */
+interface Gone extends Pick<Hand, "key" | "x" | "y" | "metre" | "side" | "grip"> {
+  time: number;
+  /** When it was last searched for where it was. */
+  looked: number;
+}
+
+/** So long and so near, in milliseconds and metres, a hand that got lost is taken for the same one. */
+const BACK_MS = 1200;
+const BACK = 0.3;
+/** Milliseconds from one search for it to the next. */
+const AGAIN_MS = 150;
+/** Counts all hands there ever were: none is taken for one from before the camera was off. */
+let count = 0;
+
 /** Metres from a palm to the end of the hand. */
 const HAND = 0.13;
 /** Pictures kept: a look is done several pictures after its own. */
@@ -85,11 +100,12 @@ export class Watcher {
   pace = 0;
   /** One place for each tracker. */
   private hands: (Hand | undefined)[];
+  /** Hands that got lost a moment ago. */
+  private gone: Gone[] = [];
   private asked: { tile: Tile; n: number; time: number; since: number }[] = [];
   private pictures: { n: number; levels: Grey[] }[] = [];
   private n = 0;
   private time = 0;
-  private count = 0;
   private reach: Reach;
   /** When there last was a hand, and when one was last searched for. */
   private last = -1e9;
@@ -149,7 +165,7 @@ export class Watcher {
     const { tile, n, time, since } = this.asked[i];
     const was = this.hands[i];
     if (!looked) {
-      if (was && ++was.missed > 2) this.hands[i] = undefined;
+      if (was && ++was.missed > 2) this.drop(i, now);
       return;
     }
     this.pace += (now - since - this.pace) * (this.pace ? 0.12 : 1);
@@ -157,18 +173,26 @@ export class Watcher {
     const [x, y] = palm(at);
     const m = metre(at);
     // Two trackers with one hand between them: the one that came later lets go.
-    const twin = this.hands.some((o, k) => {
-      const spot = k !== i && o?.trail.find((t) => t[0] === n);
-      return spot && Math.hypot(spot[1] - x, spot[2] - y) < 0.07 * m;
-    });
+    const off = (o?: Hand) => {
+      const spot = o?.trail.find((t) => t[0] === n);
+      return spot ? Math.hypot(spot[1] - x, spot[2] - y) : Infinity;
+    };
+    const other = Math.min(...this.hands.map((o, k) => (k === i ? Infinity : off(o))));
+    const twin = other < 0.07 * m;
     if (twin && (!was || ++was.twin > 2)) {
       this.hands[i] = undefined;
       return;
     }
+    if (twin && was && other < off(was)) {
+      // It saw the other hand, which may be closed while this one is open: look again.
+      was.stirred = true;
+      return;
+    }
+    const again = was ? undefined : this.back(x, y, m, now);
     const h: Hand = was ?? {
-      key: `air${++this.count}`, x, y, vx: 0, vy: 0, joints: at, shape: at, side: 0, turned: 0, metre: m, level: 0,
+      key: again?.key ?? `air${++count}`, x, y, vx: 0, vy: 0, joints: at, shape: at, side: again?.side ?? 0, turned: 0, metre: m, level: 0,
       rough: { x: new Int16Array(0), y: new Int16Array(0) }, fine: { x: new Int16Array(0), y: new Int16Array(0) },
-      fingers: { x: new Int16Array(0), y: new Int16Array(0) }, known: new Uint8Array(0), change: 0, stirred: true, grip: new Grip(), seat: [0.5, 0.5], missed: 0, twin: 0, slip: [0, 0], trail: [], shown: [NaN, NaN],
+      fingers: { x: new Int16Array(0), y: new Int16Array(0) }, known: new Uint8Array(0), change: 0, stirred: true, grip: again?.grip ?? new Grip(), seat: [0.5, 0.5], missed: 0, twin: 0, slip: [0, 0], trail: [], shown: [NaN, NaN],
     };
     h.missed = 0;
     h.seat = [(x - tile.x) / tile.side, (y - tile.y) / tile.side];
@@ -212,6 +236,26 @@ export class Watcher {
     if (shut > 0.25 && shut < 0.8) h.stirred = true;
     // Once they are clearly where they were going, there is nothing more to see.
     if (h.grip.feel(shut, time, now) !== on && (shut < 0.25 || shut > 0.8)) h.stirred = false;
+  }
+
+  /** Lets go of tracker `i`'s hand, but knows it again if it is back in a moment. */
+  drop(i: number, now: number) {
+    const h = this.hands[i];
+    this.hands[i] = undefined;
+    if (!h) return;
+    const { key, x, y, metre, side, grip } = h;
+    this.gone = this.gone.filter((g) => now - g.time < BACK_MS);
+    this.gone.push({ key, x, y, metre, side, grip, time: now, looked: now });
+  }
+
+  /** The hand that got lost here a moment ago: a fist that was playing plays on, and need not open first. */
+  private back(x: number, y: number, metre: number, now: number): Gone | undefined {
+    const far = (g: Gone) => Math.hypot(g.x - x, g.y - y) / g.metre;
+    const [g] = this.gone
+      .filter((g) => now - g.time < BACK_MS && far(g) < BACK && Math.abs(Math.log(metre / g.metre)) < 0.35)
+      .sort((a, b) => far(a) - far(b));
+    if (g) this.gone.splice(this.gone.indexOf(g), 1);
+    return g;
   }
 
   /** The hands as they are now. */
@@ -295,6 +339,15 @@ export class Watcher {
     const cell = pixels(LEVELS - 1);
     const [w, h] = [Math.floor(this.wide / cell), Math.floor(this.high / cell)];
     const whole = Math.min(this.wide, this.high);
+    const other = known[0];
+    const hide: Tile["hide"] = other && [other.x, other.y, HAND * other.metre];
+    // A hand that just got lost is most likely still there, and its note is waiting.
+    const lost = this.gone.find((g) => now - g.time < BACK_MS && now - g.looked >= AGAIN_MS);
+    if (lost) {
+      lost.looked = now;
+      const side = clamp(0.9 * lost.metre, 130, whole);
+      return { x: lost.x - side / 2, y: lost.y - side / 2, side, hide };
+    }
     // In turn a closer look, for the sofa, and the whole height, for hands nearby.
     const wide = this.turn % 2;
     const seen = this.seen[wide];
@@ -334,11 +387,7 @@ export class Watcher {
       top = clamp(Math.round(y + 0.5 - n / 2), 0, h - n);
     }
     for (let v = top; v < top + n; v++) seen.fill(now, v * w + left, v * w + left + n);
-    const other = known[0];
-    return {
-      x: left * cell, y: top * cell, side,
-      hide: other && [other.x, other.y, HAND * other.metre],
-    };
+    return { x: left * cell, y: top * cell, side, hide };
   }
 }
 

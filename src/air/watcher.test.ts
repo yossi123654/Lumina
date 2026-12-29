@@ -29,8 +29,12 @@ interface Player {
   /** Of the palm in the camera's picture of 1280 by 720, and how closed it is. Nothing while it is out of sight. */
   (ms: number): { x: number; y: number; shut: number } | undefined;
 }
-/** Plays a scene of so many seconds, with trackers that take `slow` milliseconds a look. One look in `poor` sees a hand far too thin, or even its other side. */
-function play(players: Player[], seconds: number, { size = 366, slow = 75, trackers = 2, poor = 0, thin = (_ms: number): number => 0.25 } = {}) {
+/** Plays a scene of so many seconds, with trackers that take `slow` milliseconds a look. One look in `poor` sees a hand far too thin, or even its other side; while they are `blind` they see nothing. */
+function play(
+  players: Player[],
+  seconds: number,
+  { size = 366, slow = 75, trackers = 2, poor = 0, thin = (_ms: number): number => 0.25, blind = (_ms: number): boolean => false } = {},
+) {
   const w = new Watcher(1280, 720, trackers);
   const busy: { until: number; tile: Tile; taken: number }[] = [];
   /** Where each tracker expects its hand, as the real one does. */
@@ -39,6 +43,7 @@ function play(players: Player[], seconds: number, { size = 366, slow = 75, track
   let looks = 0;
   const look = (tile: Tile, taken: number, i: number): Looked | undefined => {
     looks++;
+    if (blind(taken)) return;
     const inside = players
       .map((p) => p(taken))
       .filter((h) => h && h.x > tile.x && h.x < tile.x + tile.side && h.y > tile.y && h.y < tile.y + tile.side && h.x > 0 && h.x < 1280)
@@ -221,4 +226,85 @@ test("with nobody there it looks rarely, and does not spend the computer on it",
   const { looks, shown } = play([], 6);
   assert.ok(shown.every((s) => !s.hands.length));
   assert.ok(looks < 6 * 4, `${looks} looks`);
+});
+
+/** Two hands, 366 pixels a metre, that are looked at every third picture: `sees` says which of them each look shows. */
+function pair() {
+  const w = new Watcher(1280, 720, 2);
+  const hands = [{ x: 520, y: 360, shut: 0 }, { x: 760, y: 360, shut: 0 }];
+  let n = 0;
+  return (sees: (hand: number) => number = (hand) => hand, change = () => {}) => {
+    change();
+    const now = ++n * 33;
+    w.see(smaller(scene(hands.map(({ x, y, shut }) => ({ x: x / 2, y: y / 2, r: 8, shut })), 640, 360), 4), now);
+    for (const i of n % 3 ? [] : [0, 1]) {
+      const tile = w.ask(i, now);
+      if (!tile) continue;
+      // Until it has a hand, each tracker finds its own.
+      const { x, y, shut } = hands[sees(i)];
+      const j = joints(shut);
+      const at = j.flatMap(([u, v]) => [(x + (u - PX) * 366 - tile.x) / tile.side, (y + (v - PY) * 366 - tile.y) / tile.side]);
+      w.found(i, { at, real: j.flat(), side: 1 }, now + 20);
+    }
+    return { seen: w.show(), hands };
+  };
+}
+
+test("a look that shows the other hand, a closed one, does not close this one", () => {
+  const next = pair();
+  let { seen, hands } = next();
+  for (let k = 0; k < 90 && seen.length < 2; k++) ({ seen } = next());
+  assert.equal(seen.length, 2);
+  const [a, b] = seen.map((s) => s.key);
+  const on = (key: string) => seen.find((s) => s.key === key)?.on;
+  for (let k = 0; k < 20; k++) ({ seen } = next(undefined, () => (hands[1].shut = 1)));
+  assert.deepEqual([on(a), on(b)], [false, true]);
+  const before = seen.find((s) => s.key === a)!.x;
+  let wrong = 0;
+  for (let k = 0; k < 30 && on(a) !== undefined; k++) {
+    ({ seen } = next((i) => (i ? 1 : (wrong++, 1))));
+    assert.ok(!on(a), "it plays a note that nobody played");
+    if (on(a) === false) assert.ok(Math.abs(seen.find((s) => s.key === a)!.x - before) < 0.02, "it jumps");
+  }
+  assert.equal(wrong, 3, "a tracker that stays with the other hand is freed");
+  assert.equal(on(b), true);
+});
+
+test("two hands that really meet still open and close", () => {
+  const next = pair();
+  let { seen, hands } = next();
+  for (let k = 0; k < 90 && seen.length < 2; k++) ({ seen } = next());
+  const [a, b] = seen.map((s) => s.key);
+  // They come together, but for 20 pixels.
+  const close = () => {
+    hands[0].x += 11;
+    hands[1].x -= 11;
+  };
+  for (let k = 0; k < 10; k++) ({ seen } = next(undefined, close));
+  assert.equal(seen.length, 2);
+  for (let k = 0; k < 5 && !seen.some((s) => s.on); k++) ({ seen } = next(undefined, () => (hands[0].shut = Math.min(hands[0].shut + 0.34, 1))));
+  assert.deepEqual(seen.map((s) => [s.key, s.on]), [[a, true], [b, false]]);
+});
+
+test("a fist that is lost for a moment plays on, and one that never opened stays silent", () => {
+  for (const opened of [true, false]) {
+    const at = (ms: number) => ({ x: 640 + 40 * Math.sin(ms / 400), y: 340, shut: opened && ms < 1200 ? 0 : 1 });
+    const { shown } = play([at], 5, { blind: (ms) => ms > 2200 && ms < 2700 });
+    const gone = shown.filter((s) => s.ms > 2200 && !s.hands.length);
+    assert.ok(gone.length, "it was never lost");
+    const back = shown.filter((s) => s.ms > gone.at(-1)!.ms);
+    assert.ok(back.length > 30, `gone until ${gone.at(-1)!.ms}`);
+    assert.equal(new Set(shown.flatMap((s) => s.hands.map((h) => h.key))).size, 1, "it has another name now");
+    assert.ok(back.every((s) => s.hands[0].on === opened), `${opened}`);
+  }
+});
+
+test("a fist that comes back too late, or elsewhere, has to open first", () => {
+  for (const [until, x] of [[4200, 640], [2700, 900]]) {
+    const at = (ms: number) => ({ x: ms < 2300 ? 640 : x, y: 340, shut: ms < 1200 ? 0 : 1 });
+    const { shown } = play([at], 6, { blind: (ms) => ms > 2200 && ms < until });
+    const gone = shown.findLast((s) => s.ms > 2200 && !s.hands.length)!.ms;
+    const back = shown.filter((s) => s.ms > gone);
+    assert.ok(back.length > 30 && back.every((s) => !s.hands[0].on), `${until} ${x}`);
+  }
 });

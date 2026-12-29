@@ -3,8 +3,8 @@ import type { Answer } from "./look.worker.ts";
 import LookWorker from "./look.worker.ts?worker";
 import { type Seen, type Tile, Watcher } from "./watcher.ts";
 
-/** From the page, and back. */
-export type Order = { trackers: number } | { frame: VideoFrame };
+/** From the page, and back. At `rest` it forgets the hands and the pictures it has. */
+export type Order = { trackers: number } | { rest: true } | { frame: VideoFrame };
 /** `pace` is how long a look at a hand takes here, in milliseconds. */
 export type Report = { ready: true } | { hands: Seen[]; pace: number } | { failed: string };
 const say = (m: Report) => self.postMessage(m);
@@ -27,11 +27,15 @@ let newest: VideoFrame | undefined;
 let waiting: VideoFrame | undefined;
 let busy = false;
 let empty = true;
+/** How often it was told to rest, so that a picture from before is not taken for a new one. */
+let rests = 0;
 
 self.onmessage = ({ data }: MessageEvent<Order>) => {
   if ("trackers" in data) {
     wanted = data.trackers;
     hire();
+  } else if ("rest" in data) {
+    rest();
   } else {
     waiting?.close();
     waiting = data.frame;
@@ -39,13 +43,39 @@ self.onmessage = ({ data }: MessageEvent<Order>) => {
   }
 };
 
+/** The camera is off: a hand that comes back later is a new one, and may be anywhere. */
+function rest() {
+  rests++;
+  newest?.close();
+  waiting?.close();
+  newest = waiting = watcher = undefined;
+  // Hands may still be on their way to the page: this is the last it hears of them.
+  if (!empty) say({ hands: [], pace: 0 });
+  empty = true;
+}
+
 function hire() {
   const worker = new LookWorker();
   const t: Tracker = { worker, ready: false };
   const i = trackers.push(t) - 1;
-  worker.onerror = (e) => say({ failed: e.message || "tracker" });
+  const fail = (failed: string) => {
+    if (!i) return say({ failed });
+    // The first tracker does without the others: one hand less is better than none.
+    console.warn("A tracker stopped:", failed);
+    worker.terminate();
+    t.ready = false;
+    t.asker = undefined;
+    if (!watcher) return;
+    watcher.drop(i, performance.now());
+    tell(watcher);
+  };
+  worker.onerror = (e) => {
+    // Or the page would hear of it too, and end everything.
+    e.preventDefault();
+    fail(e.message || "tracker");
+  };
   worker.onmessage = ({ data }: MessageEvent<Answer>) => {
-    if ("failed" in data) return say(data);
+    if ("failed" in data) return fail(data.failed);
     if ("ready" in data) {
       // One is enough to begin. The next finds the files at hand that this one had to fetch.
       if (!trackers.some((t) => t.ready)) say({ ready: true });
@@ -80,7 +110,9 @@ async function work() {
 
 async function take(frame: VideoFrame) {
   const { displayWidth: w, displayHeight: h } = frame;
+  const turn = rests;
   const levels = smaller(await grey(frame), 4);
+  if (turn !== rests) return frame.close();
   // A phone that is turned has another picture.
   if (watcher?.wide !== w || watcher.high !== h) watcher = new Watcher(w, h, wanted);
   watcher.see(levels, performance.now());

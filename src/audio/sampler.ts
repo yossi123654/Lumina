@@ -2,7 +2,10 @@ import type { Sound } from "../worlds.ts";
 import { build, inOrder, jobs, RATE, type SampleName, type Take } from "./samples.ts";
 import SamplesWorker from "./samples.worker.ts?worker&inline";
 import type { Built } from "./samples.worker.ts";
-import type { Held, Sends } from "./voices.ts";
+import { force, type Held, type Sends, STRING, vary } from "./voices.ts";
+
+/** Strings of one finger that may ring on together after a slide. */
+const MOST_RINGING = 8;
 
 interface Note {
   buffer: AudioBuffer;
@@ -94,6 +97,12 @@ export class Played implements Held {
   private level: number;
   private f: number;
   private now!: Sounding;
+  /** Let go, and still dying away; the oldest first. */
+  private ringing: Sounding[] = [];
+  /** When the last note was struck. */
+  private struck: number;
+  /** How bright this strike is: no two are the same. */
+  private tint = 1;
   private count = 0;
   private ended = false;
 
@@ -106,6 +115,8 @@ export class Played implements Held {
     this.sampler = sampler;
     this.level = level * sound.gain;
     this.f = f;
+    this.struck = t;
+    if (sound.strike) this.tint = vary(0.08);
     this.filter = new BiquadFilterNode(ctx, { type: "lowpass", Q: 0.5, frequency: this.cutoff(y) });
     this.amp = new GainNode(ctx, { gain: this.loud(y) });
     this.pan = new StereoPannerNode(ctx, { pan });
@@ -126,16 +137,20 @@ export class Played implements Held {
 
   private cutoff(y: number) {
     const [low, high] = this.sound.cut;
-    return low * (high / low) ** y;
+    return low * (high / low) ** y * this.tint;
   }
   /** A bow or a breath is all loudness; a key or a string has it from how hard it was struck. */
   private loud(y: number) {
-    return this.sound.swell ? 0.4 + 0.6 * y : 0.62 + 0.38 * y;
+    return this.sound.swell ? 0.4 + 0.6 * y : force(STRING, y);
   }
 
   /** Starts a note, which may come sliding from another pitch. */
   private strike(from: number, f: number, t: number, attack: number, strength: number): Sounding {
     const { ctx, sound } = this;
+    if (sound.strike) {
+      strength *= vary(0.05);
+      from = f *= 2 ** ((Math.random() * 4 - 2) / 1200);
+    }
     const note = this.sampler.near(sound.sample!, f)!;
     const rate = f / note.f;
     const source = new AudioBufferSourceNode(ctx, { buffer: note.buffer, loop: note.loop, playbackRate: from / note.f });
@@ -151,22 +166,32 @@ export class Played implements Held {
     // Held notes start anywhere in their round, so that no two are the same.
     source.start(t, note.loop ? Math.random() * note.buffer.duration : 0);
     this.count++;
+    const sounding: Sounding = { source, gain, note, planned: t + attack };
     source.onended = () => {
       gain.disconnect();
+      this.ringing = this.ringing.filter((s) => s !== sounding);
       this.count--;
       this.tidy();
     };
-    return { source, gain, note, planned: t + attack };
+    return sounding;
   }
 
-  private damp({ source, gain, planned }: Sounding, t: number, release: number) {
+  private damp(s: Sounding, t: number, release: number) {
+    this.fade(s, t, release);
+    this.ringing.push(s);
+    // A long slide over the strings would pile up tails that nobody can tell apart.
+    if (this.ringing.length > MOST_RINGING) this.fade(this.ringing.shift()!, t, 0.1);
+  }
+  private fade({ source, gain, planned }: Sounding, t: number, release: number) {
     const at = Math.max(t, planned);
     gain.gain.setTargetAtTime(0, at, release / 4);
-    source.stop(at + release * 2 + 0.05);
+    // By then it is far too faint to hear, and every tail costs work.
+    source.stop(at + release * 1.5 + 0.05);
   }
 
   move(t: number, y: number, pan: number, freqs?: number[]) {
     if (this.ended) return;
+    if (freqs && this.sound.strike) this.tint = vary(0.08);
     this.filter.frequency.setTargetAtTime(this.cutoff(y), t, 0.04);
     this.pan.pan.setTargetAtTime(pan, t, 0.05);
     this.amp.gain.setTargetAtTime(this.loud(y), t, 0.05);
@@ -177,7 +202,10 @@ export class Played implements Held {
     this.f = f;
     if (sound.strike) {
       this.damp(now, t, sound.release);
-      this.now = this.strike(f, f, t, sound.attack, 0.8);
+      // A quick run is light, a slow one gives each note its weight.
+      const strength = 0.55 + 0.4 * Math.min((t - this.struck) / 0.3, 1);
+      this.struck = t;
+      this.now = this.strike(f, f, t, sound.attack, strength);
       return;
     }
     now.source.playbackRate.setTargetAtTime(f / now.note.f, t, sound.glide / 2);

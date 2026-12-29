@@ -34,7 +34,10 @@ function draw() {
     stage.frame({ ...news, dt });
     say({ quality: stage.quality });
   } catch (e) {
+    // It stays dark: trying again would fail again, at every frame.
+    stage = undefined;
     news = undefined;
+    calls = [];
     say({ failed: String(e) });
   }
 }
@@ -48,6 +51,7 @@ self.onmessage = ({ data }: MessageEvent<Order>) => {
     }
     return;
   }
+  if (!stage) return;
   calls.push(...data.calls);
   news = data.news;
   told = performance.now();

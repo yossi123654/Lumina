@@ -14,6 +14,22 @@ export interface Held {
   end(t: number): void;
 }
 
+/** How loud things are at the bottom of the screen, at the height most people play, and at the top. */
+export type Touch = readonly [soft: number, middle: number, hard: number];
+export const STRING: Touch = [0.4, 0.848, 1];
+export const SKIN: Touch = [0.4, 0.86, 1];
+export const SYNTH: Touch = [0.7, 1, 1.08];
+const MIDDLE = 0.6;
+
+/** A smooth line through the three: soft playing has the most room. */
+export function force([soft, middle, hard]: Touch, y: number) {
+  const rise = (middle - soft - MIDDLE ** 2 * (hard - soft)) / (MIDDLE - MIDDLE ** 2);
+  return soft + rise * y + (hard - soft - rise) * y * y;
+}
+
+/** A little more or less each time, as by hand: `by` is the most, as a share. */
+export const vary = (by: number) => 1 + (Math.random() * 2 - 1) * by;
+
 /** A note, or a chord of them, that follows a finger until it lifts. */
 export class Voice implements Held {
   private oscs: { osc: OscillatorNode; ratio: number; tone: number }[] = [];
@@ -93,6 +109,8 @@ export class Voice implements Held {
         m.depth.gain.setTargetAtTime(f * fm.index * 0.6, t, 0.006);
         m.depth.gain.setTargetAtTime(f * fm.index * fm.sustain, t + 0.03, fm.decay / 2);
       }
+    // In a fast slide the strikes would pile up, and sound on after the finger lifts.
+    if (this.planned > t + 0.04) return;
     // Struck again, softly, or a slide over short notes would be silent.
     const at = Math.max(t, this.planned);
     this.amp.gain.setTargetAtTime(this.peak * Math.max(0.75, sustain), at, 0.008);
@@ -106,7 +124,8 @@ export class Voice implements Held {
     const { release } = this.sound;
     const at = Math.max(t, this.planned);
     this.amp.gain.setTargetAtTime(0, at, release / 4);
-    const stop = at + release * 2 + 0.05;
+    // By then it is far too faint to hear, and every tail costs work.
+    const stop = at + release * 1.5 + 0.05;
     for (const { osc } of this.oscs) osc.stop(stop);
     for (const { osc } of this.mods) osc.stop(stop);
     this.oscs[0].osc.onended = () => this.pan.disconnect();

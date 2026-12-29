@@ -1,3 +1,8 @@
+import { BEND_SPLIT, BEND_WIDE, FILM, FILM_RUN, FOLDS, SHINE, SHINE_POWER } from "./strengths.ts";
+
+/** A number as the shaders want it: never without its point. */
+const real = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+
 // Places are 0 to 1 across the screen. Distances and speeds are in short sides:
 // u_scale is the screen's size in them, so that a circle is round on any shape.
 
@@ -155,6 +160,7 @@ uniform float u_form;
 uniform float u_swirl;
 uniform float u_drift;
 uniform float u_low;
+uniform vec2 u_shift;
 uniform vec3 u_touch[12];
 uniform int u_touches;
 uniform vec4 u_wave[10];
@@ -190,7 +196,7 @@ void main() {
     vel += u_dt * u_wave[i].w * exp(-b * b) * d / (s + 0.01);
   }
 
-  vec2 to = (a_letter - pos) * u_scale;
+  vec2 to = (a_letter + u_shift - pos) * u_scale;
   vec2 hover = 0.006 * vec2(sin(u_time * 1.1 + a_seed.x * 30.0), cos(u_time * 0.9 + a_seed.y * 30.0));
   vel = mix(vel, to * 5.0 + hover, form * (1.0 - exp(-22.0 * u_dt)));
   vel *= min(1.0, 2.4 / (length(vel) + 1e-4));
@@ -354,7 +360,17 @@ void main() {
   // Folds of the fluid catch the light, like silk.
   vec2 slope = vec2(length(r) - length(l), length(t) - length(b));
   float light = clamp(1.0 + dot(slope, vec2(-2.2, 3.4)), 0.55, 1.7);
-  vec3 c = texture(u_backdrop, v_uv).rgb + dye * light;
+  // The same fold counts the same at every quality of the light.
+  vec2 fold = slope / (480.0 * u_dyeTexel.y * u_scale.y);
+  float steep = length(fold);
+  // Thin as a soap film: a fold shows a hint of rainbow, flat light keeps its colour.
+  vec3 phase = vec3(0.0, 0.33, 0.67);
+  vec3 film = cos(6.283 * (steep * ${real(FILM_RUN)} + phase)) - cos(6.283 * phase);
+  dye *= 1.0 + ${real(FILM)} * smoothstep(0.02, 0.15, steep) * film;
+  // A highlight that runs along the lit side of the folds.
+  vec3 normal = normalize(vec3(fold * ${real(FOLDS)}, 1.0));
+  float shine = pow(max(dot(normal, vec3(-0.35, 0.6, 0.72)), 0.0), ${real(SHINE_POWER)}) * smoothstep(0.05, 0.5, lit);
+  vec3 c = texture(u_backdrop, v_uv).rgb + dye * light + mix(dye, vec3(lit), 0.55) * shine * ${real(SHINE)};
   float edge = abs(fract(v_uv.x * u_cols + 0.5) - 0.5) / u_cols * u_scale.x;
   float line = exp(-edge * edge * 500000.0) * smoothstep(0.0, 0.25, v_uv.y) * (1.0 - smoothstep(0.7, 1.0, v_uv.y));
   c += line * u_guide * (vec3(0.022, 0.024, 0.03) + dye * 0.5);
@@ -538,10 +554,29 @@ uniform sampler2D u_scene;
 uniform sampler2D u_glow;
 uniform float u_bloom;
 uniform float u_time;
+uniform vec2 u_scale;
+uniform vec4 u_wave[8];
+uniform int u_waves;
+uniform bool u_split;
 out vec4 o;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
-  vec3 c = texture(u_scene, v_uv).rgb + texture(u_glow, v_uv).rgb * u_bloom;
+  // A wave bends what is behind its rim, as water does.
+  vec2 bend = vec2(0.0);
+  for (int i = 0; i < 8; i++) {
+    if (i >= u_waves) break;
+    vec2 d = (v_uv - u_wave[i].xy) * u_scale;
+    float s = length(d);
+    float b = (s - u_wave[i].z) / ${real(BEND_WIDE)};
+    bend += u_wave[i].w * b * exp(-b * b) * d / (s + 0.01);
+  }
+  bend /= u_scale;
+  vec3 c = textureLod(u_scene, clamp(v_uv + bend, 0.0, 1.0), 0.0).rgb;
+  if (u_split && u_waves > 0) {
+    c.r = textureLod(u_scene, clamp(v_uv + bend * ${real(1 - BEND_SPLIT)}, 0.0, 1.0), 0.0).r;
+    c.b = textureLod(u_scene, clamp(v_uv + bend * ${real(1 + BEND_SPLIT)}, 0.0, 1.0), 0.0).b;
+  }
+  c += texture(u_glow, v_uv).rgb * u_bloom;
   vec2 e = v_uv - 0.5;
   c *= 1.0 - dot(e, e) * 0.75;
   // Bright light turns white at its heart, as in a photograph, and never clips.

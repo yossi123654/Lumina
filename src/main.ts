@@ -3,12 +3,15 @@ import { Air, type Trouble } from "./air/air.ts";
 import type { Seen } from "./air/watcher.ts";
 import { Engine } from "./audio/engine.ts";
 import { type Inst, INSTRUMENTS, instrument } from "./instruments.ts";
+import { handOver, keepChoice, keepLoop, keptChoice, keptLoop, savesAlone } from "./keep.ts";
 import { Lights } from "./light/lights.ts";
-import { columnsFor, DRUMS } from "./music/scale.ts";
+import { columnsFor, DRUMS, keyColumn } from "./music/scale.ts";
 import { Controls } from "./ui.ts";
 
 /** Left alone this long with no loop playing, the screen goes back to its title. */
 const REST_MS = 90_000;
+/** A sound file ends by itself when nobody has played for this long, even while a loop goes on. */
+const TAPE_MS = 600_000;
 /** The columns show themselves for a moment, then leave the picture alone. */
 const GUIDE_MS = 2600;
 /** Hands in the air aim less finely than fingers: they get as many notes as a page this wide. */
@@ -19,7 +22,11 @@ const TROUBLES: Record<Trouble, string> = {
   taken: "Another app is using the camera. Close it there, then try again.",
   broken: "The camera could not be started. Load the page again to try once more.",
 };
-const KEYS = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon"];
+/** Two rows of the keyboard, by place and not by letter, so that they are rows on any. */
+const KEYS = [
+  "KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon",
+  "KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyP",
+];
 /** Choose an instrument, in the menu's order. */
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
 
@@ -29,22 +36,51 @@ const invite = document.getElementById("invite")!;
 
 function run(stage: Lights) {
   const engine = new Engine();
-  const controls = new Controls(engine, {
-    world(w) {
-      engine.setWorld(w);
-      stage.setWorld(w.id);
+  const kept = keptChoice();
+  if (kept.world !== engine.world) {
+    engine.setWorld(kept.world);
+    stage.setWorld(kept.world.id);
+  }
+  engine.setBacking(kept.backing);
+  engine.wish(kept.inst);
+  /** The loop of the last visit waits behind Undo: it surprises nobody. */
+  const restored = engine.looper.load(keptLoop());
+  const controls = new Controls(
+    engine,
+    {
+      world(w) {
+        engine.setWorld(w);
+        stage.setWorld(w.id);
+        remember();
+      },
+      inst(i) {
+        remember();
+        void show(i);
+      },
+      band: remember,
+      loop: () => keepLoop(engine.looper.save()),
+      tape: Engine.canTape ? () => void tape() : undefined,
+      air: Air.possible ? () => void playInAir() : undefined,
     },
-    inst: (i) => void show(i),
-    air: Air.possible ? () => void playInAir() : undefined,
-  });
+    kept.inst,
+  );
+  function remember() {
+    keepChoice({ world: engine.world, inst: controls.inst, backing: engine.backing });
+  }
   const air = Air.possible
-    ? new Air(follow, (why) => {
-        cameraOff();
-        controls.hint(TROUBLES[why], 8000);
-      })
+    ? new Air(
+        follow,
+        (why) => {
+          cameraOff();
+          tell(TROUBLES[why], 8000);
+        },
+        cameraAway,
+      )
     : undefined;
   const held = new Map<string, ReturnType<Engine["touch"]> | null>();
   let touched = performance.now();
+  /** When somebody last played. A loop that goes on alone does not count. */
+  let played = touched;
   let resting = false;
   let guided = 0;
   /** Where the first touch was: the greeting comes from there. */
@@ -111,6 +147,7 @@ function run(stage: Lights) {
     if (!held.size) document.body.classList.remove("playing");
   }
   function letGo() {
+    sounded.clear();
     for (const key of [...held.keys()]) up(key);
   }
 
@@ -137,7 +174,8 @@ function run(stage: Lights) {
   // Browsers let sound out when a finger lifts, not when it lands, and each at its own event.
   for (const type of ["pointerup", "touchend", "click"] as const)
     canvas.addEventListener(type, () => {
-      if (!engine.running) engine.open();
+      if (engine.running) engine.wake();
+      else engine.open();
     });
   for (const type of ["pointercancel", "lostpointercapture"] as const)
     canvas.addEventListener(type, (e) => up(`p${e.pointerId}`));
@@ -153,11 +191,24 @@ function run(stage: Lights) {
       if (i >= 0 || e.code === "Space" || e.code === "Enter") engine.open();
       return;
     }
+    if (digit >= 0 || e.code === "Space") {
+      touched = performance.now();
+      if (resting) {
+        wakeUp();
+        // As on the first title, it only wakes the screen.
+        if (e.code === "Space") return e.preventDefault();
+      }
+    }
     if (e.code === "Escape") controls.open(false);
     else if (digit >= 0) controls.choose(INSTRUMENTS[digit].id);
     else if (i >= 0) {
+      const cols = columnsFor(controls.inst, width());
+      const col = keyColumn(i, cols);
+      if (col === undefined) return;
       controls.open(false);
-      down(e.code, 0.14 + (0.72 * i) / (KEYS.length - 1), 0.62);
+      // Left in focus, a button would take the space bar, which records.
+      if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+      down(e.code, (col + 0.5) / cols, 0.62);
     } else if (e.code === "Space" && !onButton) {
       e.preventDefault();
       controls.record();
@@ -169,8 +220,12 @@ function run(stage: Lights) {
   // ---- Hands in the air
 
   const hands = new Map<string, { closed: boolean; over?: HTMLButtonElement }>();
+  /** Hands that were lost while they sounded. One that is found again plays on. */
+  const sounded = new Set<string>();
   /** The camera is on, and the hands can be seen. */
   let watching = false;
+  /** It went away by itself, and may come back. */
+  let away = false;
   /** Whether a hand was seen since. */
   let met = false;
   let patience: ReturnType<typeof setTimeout> | undefined;
@@ -193,7 +248,7 @@ function run(stage: Lights) {
       guided = performance.now() + GUIDE_MS;
       controls.hint("Show the camera an open hand.", 12_000);
       patience = setTimeout(() => {
-        if (!met) controls.hint("No hand in sight yet. Is the camera open, and is there enough light?", 9000);
+        if (!met && !away) controls.hint("No hand in sight yet. Is the camera open, and is there enough light?", 9000);
       }, 13_000);
     } catch (why) {
       cameraOff();
@@ -201,23 +256,35 @@ function run(stage: Lights) {
     }
   }
   function cameraOff() {
-    watching = false;
+    watching = away = false;
+    sounded.clear();
     clearTimeout(patience);
     controls.camera(false);
     measure();
     if (resting) asks();
+  }
+  function cameraAway(on: boolean) {
+    away = on;
+    sounded.clear();
+    controls.camera(!on, on);
+    if (resting) asks();
+    if (on) controls.hint("The camera went away. Waiting for it.", 6000);
+    else controls.hint("The camera is back.", 2500);
   }
 
   /** A hand that closes touches the screen where it is, or presses the button there. */
   function follow(seen: readonly Seen[]) {
     for (const key of hands.keys()) {
       if (seen.some((s) => s.key === key)) continue;
+      if (held.has(key)) sounded.add(key);
       up(key);
       hands.delete(key);
     }
     const pressed: HTMLButtonElement[] = [];
     for (const { key, x, y, on, joints } of seen) {
-      const h = hands.get(key) ?? { closed: on };
+      // One that comes in closed is silent until it opens, unless it was playing a moment ago.
+      const h = hands.get(key) ?? { closed: on && !sounded.has(key) };
+      sounded.delete(key);
       hands.set(key, h);
       touched = performance.now();
       if (resting) wakeUp();
@@ -240,6 +307,72 @@ function run(stage: Lights) {
     for (const b of pressed) controls.press(b);
   }
 
+  // ---- The sound as a file
+
+  let taped = false;
+  /** It is being closed: a new one has to wait for that. */
+  let ending = false;
+  /** A file that is not saved yet, and whether the player closed the question once. */
+  let unsaved: File | undefined;
+  let refused = false;
+  /** What happened while nobody could read it. */
+  const news: string[] = [];
+
+  /** The button: begins a file, ends it, or saves one that still waits. */
+  async function tape() {
+    if (ending) return;
+    if (unsaved) return save(unsaved);
+    if (taped) return endTape(true);
+    taped = engine.startTape();
+    if (taped) controls.hint("All you hear now goes to a file. Press the same button to stop and save it.", 6000);
+    else controls.hint("The sound cannot be recorded here.");
+  }
+  /** Not pressed: the player has gone, or the page is hidden. */
+  async function endTape(pressed: boolean) {
+    if (!taped) return;
+    taped = false;
+    ending = true;
+    const file = await engine.stopTape().finally(() => (ending = false));
+    if (!file) return tell("Nothing was recorded, so there is no file.");
+    refused = false;
+    if (pressed || savesAlone) return save(file, pressed);
+    // Here the browser asks where to put it, so somebody has to be there.
+    wait(file);
+    remind();
+  }
+  async function save(file: File, pressed = true) {
+    wait(undefined);
+    const how = await handOver(file, pressed);
+    if (how === "saved") tell(`The sound is saved as ${file.name}, with your downloads.`);
+    if (how === "offered") tell("Your browser asks whether to download the file. Say yes to keep it.", 8000);
+    if (how !== "closed") return;
+    if (refused) return tell("The file was let go.");
+    refused = true;
+    wait(file);
+    controls.hint("Not saved yet. Press the button again to save the file, or to let it go.", 8000);
+  }
+  function wait(file: File | undefined) {
+    unsaved = file;
+    controls.unsaved = !!file;
+  }
+  function remind() {
+    if (unsaved && !resting && !document.hidden)
+      controls.later("Your sound file is not saved yet. Its button in the menu saves it.", 7000, () => !!unsaved);
+  }
+  /** Says it now, or when somebody is back to read it. */
+  function tell(text: string, ms = 5000) {
+    if (resting || document.hidden) news.push(text);
+    else controls.hint(text, ms);
+  }
+  function catchUp() {
+    if (resting) return;
+    for (const text of news.splice(0)) controls.later(text, 6000);
+    remind();
+  }
+  addEventListener("beforeunload", (e) => {
+    if (taped || unsaved) e.preventDefault();
+  });
+
   // ---- Beginning, resting, waking
 
   engine.onOpen = () => {
@@ -248,6 +381,9 @@ function run(stage: Lights) {
     const hello = engine.touch("hello", "chords", width(), x, Math.max(y, 0.55), false);
     setTimeout(() => hello.end(), 500);
     controls.hint("Right is higher, up is brighter. The light below holds 12 instruments.", 7000);
+    const { looper } = engine;
+    if (restored)
+      controls.later("Your last loop is still here: Undo in the menu brings it back.", 6000, () => !looper.count && !looper.recording && looper.canUndo);
     guided = performance.now() + GUIDE_MS;
     void stayAwake();
   };
@@ -257,9 +393,12 @@ function run(stage: Lights) {
     stage.form = 0;
     dock.inert = false;
     document.body.classList.add("started");
+    catchUp();
   }
   function asks() {
-    invite.textContent = air?.on ? "Raise a hand, or touch anywhere to play" : "Touch anywhere to play";
+    // It says why there is no light now.
+    if (document.body.classList.contains("broken")) return;
+    invite.textContent = air?.on && !away ? "Raise a hand, or touch anywhere to play" : "Touch anywhere to play";
   }
   function rest() {
     resting = true;
@@ -268,6 +407,7 @@ function run(stage: Lights) {
     stage.form = 1;
     dock.inert = true;
     document.body.classList.remove("started");
+    void endTape(false);
   }
 
   async function stayAwake() {
@@ -280,9 +420,12 @@ function run(stage: Lights) {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       letGo();
+      // The file is closed first: a page that sleeps may never wake up again.
+      void endTape(false);
       engine.sleep();
     } else {
       engine.wake();
+      catchUp();
       if (engine.running) void stayAwake();
     }
   });
@@ -309,24 +452,50 @@ function run(stage: Lights) {
     const guide = resting ? 0 : aim * (instrument(controls.inst).role === "drums" ? 2.4 : 1.2);
     stage.guide += (guide - stage.guide) * (1 - Math.exp(-dt * 3));
     // While nobody is there the light may be smooth: finding a hand is less work than following two.
-    stage.spare = !air?.on ? 0 : watching && !hands.size ? Math.min(air.needs, 1) : air.needs;
+    stage.spare = !air?.on || away ? 0 : watching && !hands.size ? Math.min(air.needs, 1) : air.needs;
     stage.frame(dt, engine.level, engine.bands, engine.opening);
     if (engine.running) controls.frame();
     const { looper } = engine;
-    if (engine.running && !resting && !held.size && !looper.recording && !looper.count && now - touched > REST_MS)
-      rest();
+    // The time alone begins when the last of these ends.
+    if (held.size || looper.recording || looper.count || controls.isOpen) touched = now;
+    else if (engine.running && !resting && now - touched > REST_MS) rest();
+    if (held.size || controls.isOpen) played = now;
+    else if (taped && now - played > TAPE_MS) void endTape(false);
   });
 
   if (import.meta.env.DEV) Object.assign(window, { lumina: { engine, stage, controls } });
 }
 
+let lights: Lights | undefined;
 function broken(why: unknown) {
   console.error(why);
+  if (document.body.classList.contains("broken")) return;
   document.body.classList.add("broken");
-  invite.textContent = "This browser can't draw Lumina's lights. Try an up-to-date Chrome, Edge or Safari.";
+  // It tells its quality once it has drawn something.
+  invite.textContent = lights?.quality
+    ? "The light stopped. Load the page again."
+    : "This browser can't draw Lumina's lights. Try an up-to-date Chrome, Edge or Safari.";
 }
-Lights.on(canvas, broken).then(run).catch(broken);
+Lights.on(canvas, broken)
+  .then((l) => run((lights = l)))
+  .catch(broken);
 
 // Kept for use without the internet, when it is a page of its own on a secure address.
-if (import.meta.env.PROD && isSecureContext && self === top)
-  navigator.serviceWorker?.register("/sw.js").catch((e) => console.warn("Not kept for offline use:", e));
+if (import.meta.env.PROD && isSecureContext && self === top) {
+  const { serviceWorker } = navigator;
+  // On a first visit the files came before there was anyone to keep them: they are asked for once more.
+  if (serviceWorker && !serviceWorker.controller)
+    serviceWorker.addEventListener("controllerchange", () => void stock(), { once: true });
+  serviceWorker?.register("/sw.js").catch((e) => console.warn("Not kept for offline use:", e));
+}
+async function stock() {
+  if (document.readyState !== "complete") await new Promise((r) => addEventListener("load", r, { once: true }));
+  await document.fonts?.ready;
+  const named = [...document.querySelectorAll<HTMLElement>("script[src], link[rel=stylesheet]")].map(
+    (e) => (e as HTMLScriptElement).src || (e as HTMLLinkElement).href,
+  );
+  const files = [...named, ...performance.getEntriesByType("resource").map((r) => r.name)].filter((f) =>
+    f.startsWith(`${location.origin}/assets/`),
+  );
+  for (const file of new Set(["/", "/manifest.webmanifest", "/icon-192.png", ...files])) fetch(file).catch(() => {});
+}

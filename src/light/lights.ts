@@ -30,26 +30,32 @@ export class Lights {
   private count = 0;
   private worker?: Worker;
   private stage?: Stage;
+  private failed?: (why: unknown) => void;
 
+  /** Calls `failed` once, if the light goes out for good. */
   static async on(canvas: HTMLCanvasElement, failed: (why: unknown) => void): Promise<Lights> {
     const lights = new Lights();
+    lights.failed = failed;
+    const less = matchMedia("(prefers-reduced-motion: reduce)");
     const setting: Setting = {
       size: [canvas.clientWidth, canvas.clientHeight, devicePixelRatio],
-      calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
+      calm: less.matches,
+      wide: matchMedia("(color-gamut: p3)").matches,
       light: new URLSearchParams(location.search).get("light"),
     };
     const worker = await helper();
     if (worker) {
       lights.worker = worker;
-      worker.onerror = failed;
+      worker.onerror = (e) => lights.stop(e);
       worker.onmessage = ({ data }: MessageEvent<Drawn>) => {
-        if ("failed" in data) failed(data.failed);
+        if ("failed" in data) lights.stop(data.failed);
         else if ("quality" in data) lights.quality = data.quality;
       };
       const order: Order = { canvas: canvas.transferControlToOffscreen(), setting };
       worker.postMessage(order, [order.canvas]);
     } else lights.stage = new Stage(canvas, setting);
 
+    less.addEventListener("change", () => lights.calls.push(["soften", less.matches]));
     const fit = () => {
       const [w, h] = [canvas.clientWidth, canvas.clientHeight];
       lights.calls.push(["resize", w, h, devicePixelRatio], ["spell", letters(w, h)]);
@@ -69,17 +75,27 @@ export class Lights {
   setWorld = (...a: Parameters<Stage["setWorld"]>) => void this.calls.push(["setWorld", ...a]);
   excuse = () => void this.calls.push(["excuse"]);
 
+  private stop(why: unknown) {
+    const { failed } = this;
+    this.failed = this.worker = this.stage = undefined;
+    failed?.(why);
+  }
+
   /** Tells what happened since the last time. */
   frame(dt: number, level: number, bands: Float32Array, ease: boolean) {
     const { form, guide, cols, spare, calls } = this;
     const news: News = { level, bands, form, guide, cols, spare, ease };
     this.waited += dt;
     if (this.worker) this.worker.postMessage({ calls, news } satisfies Order);
-    else if ((ease && ++this.count % 4) || (spare > 1 && this.waited < 0.028)) return;
     else if (this.stage) {
-      carryOut(this.stage, calls);
-      this.stage.frame({ ...news, dt: this.waited });
-      this.quality = this.stage.quality;
+      if ((ease && ++this.count % 4) || (spare > 1 && this.waited < 0.028)) return;
+      try {
+        carryOut(this.stage, calls);
+        this.stage.frame({ ...news, dt: this.waited });
+        this.quality = this.stage.quality;
+      } catch (e) {
+        this.stop(e);
+      }
     }
     this.calls = [];
     this.waited = 0;

@@ -24,6 +24,15 @@ export function columnsFor(inst: Inst, width: number): number {
 
 export const columnAt = (x: number, cols: number) => Math.min(Math.max(Math.floor(x * cols), 0), cols - 1);
 
+/**
+ * The column a computer key plays: A to L and the key after it, then Q to P above them,
+ * with a column each. They sit in the middle of a wide screen; some have none on a small one.
+ */
+export function keyColumn(i: number, cols: number): number | undefined {
+  const col = Math.max(0, Math.floor((cols - 20) / 2)) + i;
+  return col < cols ? col : undefined;
+}
+
 /** Three notes of a chord, turned over so that they stay near `low`. */
 export function chord(world: World, degree: number, low: number): number[] {
   return [0, 2, 4]

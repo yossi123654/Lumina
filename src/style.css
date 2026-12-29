@@ -64,9 +64,27 @@ body {
   font-weight: 350;
   letter-spacing: 0.04em;
   text-shadow: 0 0 24px rgb(0 0 0 / 0.8);
+  animation: drift 240s ease-in-out infinite;
+}
+/* Too slow to notice. A screen that shows the title for days would keep a mark of words that stand still. */
+@keyframes drift {
+  0%,
+  100% {
+    transform: translate(-1.4vmin, -0.6vmin);
+  }
+  25% {
+    transform: translate(0.5vmin, 1.2vmin);
+  }
+  50% {
+    transform: translate(1.4vmin, 0.4vmin);
+  }
+  75% {
+    transform: translate(-0.4vmin, -1.2vmin);
+  }
 }
 .started #invite {
   opacity: 0;
+  animation-play-state: paused;
 }
 #hint {
   top: max(28px, calc(env(safe-area-inset-top) + 12px));
@@ -79,7 +97,8 @@ body {
 }
 body.broken #invite {
   top: 42%;
-  max-width: 26em;
+  max-width: min(26em, calc(100vw - 2 * var(--edge)));
+  opacity: 1;
 }
 
 /* One small light is all that stays on the picture. The rest opens from it. */
@@ -155,6 +174,19 @@ body:not(.started) #dock {
   border-radius: 50%;
   background: #3dff8b;
   box-shadow: 0 0 9px #3dff8b;
+  pointer-events: none;
+}
+/* The sound goes to a file: small, still and white, where the loop's light is red and has a ring. */
+.taping::before {
+  content: "";
+  position: fixed;
+  z-index: 1;
+  bottom: calc(max(10px, env(safe-area-inset-bottom)) + var(--tap) / 2 + 10px);
+  right: calc(50% + 11px);
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--ink);
   pointer-events: none;
 }
 
@@ -269,8 +301,13 @@ svg {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-#band[aria-pressed="true"] .off {
+#band[aria-pressed="true"] .off,
+#tape[aria-pressed="false"] .stop,
+#tape[aria-pressed="true"] .reels {
   display: none;
+}
+#tape[aria-pressed="true"] {
+  background: rgb(255 255 255 / 0.14);
 }
 
 .orb {
@@ -381,8 +418,15 @@ svg {
   }
 }
 
+/* An upright monitor or a tablet on its side: both groups still fit beside the light. */
+@media (max-width: 1100px) {
+  #record .label {
+    display: none;
+  }
+}
+
 /* Phone and upright tablet: all of it above the light. */
-@media (max-width: 900px) {
+@media (max-width: 980px) {
   :root {
     --tap: 48px;
     --text: 1rem;
@@ -416,6 +460,12 @@ svg {
     padding: 0;
   }
 }
+/* There the tools have a row of their own, with room for the word. */
+@media (min-width: 481px) and (max-width: 980px) {
+  #record .label {
+    display: inline;
+  }
+}
 
 /* A phone on its side has no height to spare. */
 @media (max-height: 480px) and (min-width: 560px) {
@@ -431,7 +481,7 @@ svg {
     max-width: none;
   }
   #insts {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(6, auto);
     gap: 4px;
     margin-bottom: 8px;
   }
@@ -452,6 +502,13 @@ svg {
   #record .label {
     display: none;
   }
+  /* Seven of them have to end before the light. */
+  #tools {
+    gap: 0;
+  }
+  #tools button {
+    min-width: 40px;
+  }
 }
 @media (max-width: 420px) {
   #tools {
@@ -462,12 +519,17 @@ svg {
   }
 }
 @media (max-width: 350px) {
-  #worlds button:not([aria-pressed="true"]) .label,
-  #record .label {
+  #worlds button:not([aria-pressed="true"]) .label {
     display: none;
+  }
+  #tools button {
+    min-width: 42px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  #invite {
+    animation: none;
+  }
   * {
     transition: none !important;
   }

@@ -7,6 +7,8 @@ const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElem
 
 /** An open menu that nobody touches leaves the picture free again. */
 const IDLE_MS = 9000;
+/** Someone who finds the way with the keyboard, or has the buttons read out, needs longer. */
+const TYPED_MS = 60_000;
 /** Hands in the air play on while another hand is busy with the menu. */
 const BUSY_MS = 3500;
 
@@ -38,9 +40,10 @@ const MARKS: Record<Inst, string> = {
 
 /**
  * A press that also works while other fingers play: browsers make a click only of a
- * lone finger. The click itself stays for the keyboard and screen readers.
+ * lone finger. The click itself stays for the keyboard and screen readers: `act` hears
+ * whether it was one of those.
  */
-function press(button: HTMLElement, act: () => void) {
+function press(button: HTMLElement, act: (typed: boolean) => void) {
   let finger = -1;
   let last = -1000;
   const off = () => {
@@ -61,33 +64,47 @@ function press(button: HTMLElement, act: () => void) {
     last = performance.now();
     // Left in focus it would take the space bar, which records.
     button.blur();
-    if (!(button as HTMLButtonElement).disabled) act();
+    if (!(button as HTMLButtonElement).disabled) act(false);
   });
   button.addEventListener("lostpointercapture", off);
-  button.addEventListener("click", () => {
-    if (performance.now() - last > 500) act();
+  button.addEventListener("click", (e) => {
+    // One made for a hand in the air is not trusted.
+    if (performance.now() - last > 500) act(e.isTrusted);
   });
 }
 
 interface Listener {
   world(w: World): void;
   inst(i: Inst): void;
+  /** The background music was turned on or off. */
+  band(): void;
+  /** The loop is another one now. */
+  loop(): void;
+  /** To save what is heard as a file, where that is possible. */
+  tape?(): void;
   /** To play without touching, where that is possible. */
   air?(): void;
 }
 
 export class Controls {
-  inst: Inst = "synth";
+  inst: Inst;
+  /** A sound file waits to be saved. */
+  unsaved = false;
   private engine: Engine;
   private on: Listener;
   private hintTimer = 0;
+  /** What to say after that, and whether it is still true then. */
+  private next: { text: string; ms: number; still: () => boolean }[] = [];
   private idle = 0;
+  private patience = IDLE_MS;
   /** When the menu was last used. */
   private used = -1e9;
   private shown = "";
+  private taped = "";
 
-  constructor(engine: Engine, on: Listener) {
+  constructor(engine: Engine, on: Listener, inst: Inst) {
     this.engine = engine;
+    this.inst = inst;
     this.on = on;
     for (const w of WORLDS) {
       const b = this.choice("worlds", w.id, `<span class="orb"></span><span class="label">${w.name}</span>`);
@@ -109,9 +126,9 @@ export class Controls {
     this.paintWorld(engine.world);
 
     // While it records, the light is the button that stops it: nothing to look for.
-    press(el("spark"), () => {
+    press(el("spark"), (typed) => {
       if (engine.looper.recording) this.record();
-      else this.open(!this.isOpen);
+      else this.open(!this.isOpen, typed);
     });
     press(el("record"), () => {
       this.record();
@@ -119,10 +136,19 @@ export class Controls {
     });
     press(el("undo"), () => engine.undo());
     press(el("clear"), () => engine.clear());
+    const band = () => el("band").setAttribute("aria-pressed", String(engine.backing));
+    band();
     press(el("band"), () => {
       engine.setBacking(!engine.backing);
-      el("band").setAttribute("aria-pressed", String(engine.backing));
+      band();
+      on.band();
     });
+    if (on.tape)
+      press(el("tape"), () => {
+        this.open(false);
+        on.tape!();
+      });
+    else el("tape").remove();
     if (on.air)
       press(el("air"), () => {
         this.open(false);
@@ -142,7 +168,7 @@ export class Controls {
   get isOpen() {
     return !el("menu").inert;
   }
-  open(on: boolean) {
+  open(on: boolean, typed = false) {
     if (on === this.isOpen) return;
     // Someone on the keyboard is taken back to the light, not left in a menu that is gone.
     const inside = el("menu").contains(document.activeElement);
@@ -150,6 +176,8 @@ export class Controls {
     document.body.classList.toggle("menu", on);
     el("spark").setAttribute("aria-expanded", String(on));
     if (!on && inside) el("spark").focus();
+    if (on && typed) el("insts").querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    this.patience = typed ? TYPED_MS : IDLE_MS;
     this.stay();
   }
   /** Closes the menu, unless someone is busy with it. */
@@ -159,7 +187,7 @@ export class Controls {
   private stay() {
     this.used = performance.now();
     clearTimeout(this.idle);
-    if (this.isOpen) this.idle = window.setTimeout(() => this.open(false), IDLE_MS);
+    if (this.isOpen) this.idle = window.setTimeout(() => this.open(false), this.patience);
   }
 
   choose(id: Inst) {
@@ -173,7 +201,7 @@ export class Controls {
     const { looper } = this.engine;
     if (looper.recording) {
       looper.stop(this.engine.beat);
-      el("hint").classList.remove("on");
+      this.quiet();
       return;
     }
     if (looper.full) {
@@ -185,10 +213,10 @@ export class Controls {
     if (first) this.hint("Play now. It comes back every four bars. Touch the red light to stop.", 6000);
   }
 
-  /** Shows whether the camera is on. */
-  camera(on: boolean) {
+  /** Shows whether the camera is on. While it went away and is waited for, only the button stays lit. */
+  camera(on: boolean, waited = false) {
     document.body.classList.toggle("air", on);
-    el("air").setAttribute("aria-pressed", String(on));
+    el("air").setAttribute("aria-pressed", String(on || waited));
   }
 
   /** The button that a hand in the air is at, with room to spare: it cannot be felt. */
@@ -238,11 +266,40 @@ export class Controls {
     clearTimeout(this.hintTimer);
     el("hint").textContent = text;
     el("hint").classList.add("on");
-    this.hintTimer = window.setTimeout(() => el("hint").classList.remove("on"), ms);
+    this.hintTimer = window.setTimeout(() => this.quiet(), ms);
+  }
+  /** Says it when nothing else is being said, and only if it is still true by then. */
+  later(text: string, ms: number, still = () => true) {
+    if (!this.next.some((n) => n.text === text)) this.next.push({ text, ms, still });
+    if (!el("hint").classList.contains("on")) this.quiet();
+  }
+  /** Takes the hint away. The next one waits until it has faded. */
+  private quiet() {
+    clearTimeout(this.hintTimer);
+    el("hint").classList.remove("on");
+    this.hintTimer = window.setTimeout(() => {
+      let next = this.next.shift();
+      while (next && !next.still()) next = this.next.shift();
+      if (next) this.hint(next.text, next.ms);
+    }, 700);
+  }
+
+  /** Shows whether the sound is going to a file, or one waits to be saved. */
+  private tape() {
+    const { taping } = this.engine;
+    const now = `${taping} ${this.unsaved}`;
+    const button = document.getElementById("tape");
+    if (now === this.taped || !button) return;
+    this.taped = now;
+    document.body.classList.toggle("taping", taping);
+    button.setAttribute("aria-pressed", String(taping));
+    button.title = taping ? "Stop and save the file" : this.unsaved ? "Save the file" : "Record to a file";
+    button.setAttribute("aria-label", button.title);
   }
 
   /** Each frame: the playhead, and the marks and buttons when the loop changed. */
   frame() {
+    this.tape();
     const { looper, beat } = this.engine;
     if (looper.recording && looper.full) {
       looper.stop(beat);
@@ -274,5 +331,6 @@ export class Controls {
         return i;
       }),
     );
+    if (looper.count && !looper.recording) this.on.loop();
   }
 }
